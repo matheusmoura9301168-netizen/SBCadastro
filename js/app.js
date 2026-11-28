@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.4.1";
+  const VERSAO = "2.4.2";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1015,7 +1015,7 @@
     }
     const filtros = [F.busca && `pesquisa “${F.busca}”`, F.cat && `categoria ${F.cat}`, F.preco && "faixa de preço", F.lucro && "faixa de lucro",
       F.estoque && (F.estoque === "com" ? "em estoque" : "esgotados")].filter(Boolean).join(", ");
-    const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório de inventário — SBCadastro</title><style>
+    const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório de inventário — SB Joias</title><style>
       body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
       header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:8px}
       header .logo{height:64px;order:2}
@@ -1754,7 +1754,7 @@
             <button class="btn" id="c-imp-csv">${ico("importar")}<span>Importar CSV</span></button>
           </div>
           <div class="linha-acoes"><button class="btn perigo" id="c-zerar">${ico("lixo")}<span>Apagar todos os produtos…</span></button></div>
-          <p class="ajuda">SBCadastro ${VERSAO} · dispositivo ${esc(E.dispositivo.slice(0, 8))}</p>
+          <p class="ajuda">SB Joias ${VERSAO} · dispositivo ${esc(E.dispositivo.slice(0, 8))}</p>
         </div>
       </div>`;
     ligarConfig();
