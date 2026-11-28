@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.5.3";
+  const VERSAO = "2.6.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -166,10 +166,43 @@
     setTimeout(fechar, acao ? 6000 : tipo === "erro" ? 6000 : 2800);
   }
 
+  /* ---------- botão "voltar" do telemóvel ----------
+   * No Android (e no gesto de voltar do iPhone) fecha a janela, a ficha do produto
+   * ou a maleta aberta, em vez de sair do app. Cada coisa aberta = 1 entrada no histórico. */
+  const ehToque = window.matchMedia("(max-width: 720px), (pointer: coarse)");
+  const Voltar = {
+    pilha: [], temEntrada: false, ignorar: 0, t: 0,
+    abrir(nome, fechar) {
+      if (!ehToque.matches) return;
+      if (!this.pilha.some((x) => x.nome === nome)) this.pilha.push({ nome, fechar });
+      if (!this.temEntrada) { history.pushState({ sbVoltar: 1 }, ""); this.temEntrada = true; }
+    },
+    /** Fechado por um botão do app. Se não ficar nada aberto, tira a entrada do histórico
+     *  (com um pequeno atraso: muitas vezes outra janela abre logo a seguir). */
+    fechou(nome) {
+      const i = this.pilha.findIndex((x) => x.nome === nome);
+      if (i < 0) return;
+      this.pilha.splice(i, 1);
+      clearTimeout(this.t);
+      this.t = setTimeout(() => {
+        if (!this.pilha.length && this.temEntrada) { this.temEntrada = false; this.ignorar++; history.back(); }
+      }, 350);
+    },
+  };
+  window.addEventListener("popstate", () => {
+    if (Voltar.ignorar) { Voltar.ignorar--; return; }
+    Voltar.temEntrada = false;
+    const t = Voltar.pilha.pop();
+    if (t) t.fechar();
+    if (Voltar.pilha.length) { history.pushState({ sbVoltar: 1 }, ""); Voltar.temEntrada = true; }
+  });
+  /** Tira a dica de atalho de teclado ("(Ctrl+F)") dos campos no telemóvel. */
+  const dicaTecla = (txt) => (ehToque.matches ? txt.replace(/\s*\((?:Ctrl|Enter)[^)]*\)/g, "") : txt);
+
   let modalAberto = null;
   /** corpoHtml deve ser montado com esc() em qualquer valor dinâmico. */
   function abrirModal({ titulo, icone = "diamante", perigo = false, corpoHtml, botoes = [], largo = false, aoAbrir }) {
-    fecharModal();
+    fecharModal({ trocar: true });
     const fundo = $("#modal-fundo");
     fundo.innerHTML = `
       <div class="modal vidro forte${largo ? " largo" : ""}" role="dialog" aria-modal="true" aria-label="${esc(titulo)}">
@@ -197,9 +230,12 @@
     fundo.onmousedown = (e) => { if (e.target === fundo) fecharModal(); };
     fundo.hidden = false;
     modalAberto = el;
+    Voltar.abrir("modal", () => fecharModal({ deVoltar: true }));
     if (aoAbrir) aoAbrir(el);
+    // no telemóvel não abre o teclado sozinho (tapava metade da janela), exceto em pesquisas
     const primeiro = $("input:not([type=checkbox]):not([type=radio]), select, textarea", el);
-    (primeiro || $(".btn.ouro", el) || el).focus();
+    if (primeiro && (!ehToque.matches || primeiro.type === "search")) primeiro.focus();
+    else ($(".btn.ouro", el) || el).focus({ preventScroll: true });
     el.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target.tagName === "INPUT") {
         const principal = $(".modal-rodape .btn.ouro, .modal-rodape .btn.perigo", el);
@@ -208,10 +244,11 @@
     });
     return el;
   }
-  function fecharModal() {
+  function fecharModal(op) {
     const fundo = $("#modal-fundo");
     if (!fundo || fundo.hidden) return;
     fundo.hidden = true; fundo.innerHTML = ""; modalAberto = null;
+    if (!(op && (op.trocar || op.deVoltar))) Voltar.fechou("modal");
     if (E.vista === "produtos") grade.focar();
   }
   function confirmar({ titulo, texto, botao = "Confirmar", perigo = false, icone }) {
@@ -1141,7 +1178,7 @@
       v.innerHTML = `
         <header class="topo">
           <div class="titulo"><h1>Revendedores</h1><p id="sub-rev">—</p></div>
-          <label class="busca vidro">${ico("busca")}<input id="rev-busca" type="search" placeholder="Pesquisar nome, cidade, telefone…  (Ctrl+F)" autocomplete="off" spellcheck="false"></label>
+          <label class="busca vidro">${ico("busca")}<input id="rev-busca" type="search" placeholder="${dicaTecla("Pesquisar nome, cidade, telefone…  (Ctrl+F)")}" autocomplete="off" spellcheck="false"></label>
           <button class="btn ouro" id="rev-novo" title="Novo revendedor (Alt+N)">${ico("mais")}<span>Novo revendedor</span></button>
         </header>
         <div class="rev-layout">
@@ -1165,10 +1202,11 @@
   }
 
   /** No telemóvel a lista e a maleta ocupam o ecrã inteiro, uma de cada vez. */
-  function abrirDetalheRev(sim) {
+  function abrirDetalheRev(sim, deVoltar) {
     const l = $(".rev-layout");
     if (l) l.classList.toggle("detalhe", !!sim);
-    if (sim && ehMobile.matches) $("#rev-detalhe").scrollTop = 0;
+    if (sim && ehMobile.matches) { $("#rev-detalhe").scrollTop = 0; Voltar.abrir("rev", () => abrirDetalheRev(false, true)); }
+    else if (!sim && deVoltar !== true) Voltar.fechou("rev");
   }
 
   function desenharListaRev() {
@@ -1210,7 +1248,9 @@
     const itens = itensMaleta(r);
     const hist = movsDe(r.id).slice(0, 40);
     const eur = (x) => esc(C.formatarEuro(x || 0));
-    const contato = [r.telefone, r.email, r.cidade, r.documento && `Doc. ${r.documento}`].filter(Boolean).map(esc);
+    const tel = String(r.telefone || "").replace(/[^\d+]/g, "");
+    const contato = [r.telefone && (tel ? `<a class="tel" href="tel:${esc(tel)}">${esc(r.telefone)}</a>` : esc(r.telefone)),
+      r.email && `<a class="tel" href="mailto:${esc(r.email)}">${esc(r.email)}</a>`, r.cidade && esc(r.cidade), r.documento && esc(`Doc. ${r.documento}`)].filter(Boolean);
     const kpi = (rot, val, sub, extra = "") => `<div class="kpi vidro ${extra}"><small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
     box.innerHTML = `
       <button class="btn fantasma pequeno so-mobile rev-voltar" data-voltar>${ico("voltar")}<span>Revendedores</span></button>
@@ -1394,7 +1434,7 @@
           <label class="f"><span>E-mail</span><input class="campo" id="rv-email" value="${v("email")}" type="email" autocomplete="off"></label>
           <label class="f"><span>Cidade / zona</span><input class="campo" id="rv-cidade" value="${v("cidade")}" autocomplete="off"></label>
           <label class="f"><span>Documento (NIF / CPF)</span><input class="campo" id="rv-documento" value="${v("documento")}" autocomplete="off"></label>
-          <label class="f"><span>Comissão do revendedor</span><span class="sufixo"><input class="campo" id="rv-comissao" value="${esc(numEdicao((r ? r.comissao || 0 : 0) * 100))}" placeholder="ex.: 30"><em>%</em></span></label>
+          <label class="f"><span>Comissão do revendedor</span><span class="sufixo"><input class="campo" id="rv-comissao" inputmode="decimal" value="${esc(numEdicao((r ? r.comissao || 0 : 0) * 100))}" placeholder="ex.: 30"><em>%</em></span></label>
           <label class="f largo"><span>Observações</span><textarea class="campo" id="rv-obs" rows="2">${v("observacao")}</textarea></label>
         </div>
         <p class="ajuda">A comissão é usada no acerto: a receber = vendido − comissão.</p>`,
@@ -1507,7 +1547,7 @@
     let adicionadas = 0;
     const el = abrirModal({
       titulo: `Adicionar à maleta · ${E.revendedores.get(revId).nome}`, icone: "maleta", largo: true,
-      corpoHtml: `<label class="busca vidro ad-busca">${ico("busca")}<input id="ad-busca" type="search" placeholder="Pesquisar nome ou código… (Enter com o código exato põe 1 peça)" autocomplete="off" spellcheck="false"></label>
+      corpoHtml: `<label class="busca vidro ad-busca">${ico("busca")}<input id="ad-busca" type="search" placeholder="${dicaTecla("Pesquisar nome ou código… (Enter com o código exato põe 1 peça)")}" autocomplete="off" spellcheck="false"></label>
         <label class="check"><input type="checkbox" id="ad-so-estoque" checked> Mostrar só produtos com estoque geral</label>
         <div class="ad-lista" id="ad-lista"></div>
         <div class="resultado" id="ad-res">Escolha a quantidade e clique em <b>+</b> para pôr na maleta.</div>`,
@@ -1630,8 +1670,17 @@
   const CORES_COMP = { custo: "#8b8475", comissao: "#6f8fb8", lucro: "var(--ouro)", iva: "#b77b5a", frete: "#5f9f80", embalagem: "#9b80b5", alfandega: "#9a9a9a" };
   const ROT_COMP = { custo: "Custo", comissao: "Comissão", lucro: "Lucro", iva: "IVA", frete: "Frete", embalagem: "Embalagem", alfandega: "Alfândega" };
 
-  function abrirGaveta(id) { E.gavetaId = id; desenharGaveta(); $("#gaveta").classList.add("aberta"); $("#gaveta").setAttribute("aria-hidden", "false"); }
-  function fecharGaveta() { E.gavetaId = null; $("#gaveta").classList.remove("aberta"); $("#gaveta").setAttribute("aria-hidden", "true"); if (E.vista === "produtos") grade.focar(); }
+  function abrirGaveta(id) {
+    E.gavetaId = id; desenharGaveta();
+    $("#gaveta").classList.add("aberta"); $("#gaveta").setAttribute("aria-hidden", "false");
+    Voltar.abrir("gaveta", () => fecharGaveta(true));
+  }
+  function fecharGaveta(deVoltar) {
+    const estava = $("#gaveta").classList.contains("aberta");
+    E.gavetaId = null; $("#gaveta").classList.remove("aberta"); $("#gaveta").setAttribute("aria-hidden", "true");
+    if (estava && deVoltar !== true) Voltar.fechou("gaveta");
+    if (E.vista === "produtos" && !ehToque.matches) grade.focar();
+  }
 
   function htmlComposicao(c) {
     const partes = ["custo", "comissao", "lucro", "iva", "frete", "embalagem", "alfandega"];
@@ -1648,7 +1697,8 @@
     const campo = (chave, rot, sufixo, largo) => {
       const col = COLUNAS.find((x) => x.chave === chave);
       const v = esc(valorEdicao(p, col));
-      return `<label class="f${largo ? " largo" : ""}"><span>${rot}</span><span class="sufixo"><input class="campo" data-campo="${chave}" value="${v}" autocomplete="off">${sufixo ? `<em>${sufixo}</em>` : ""}</span></label>`;
+      const modo = col.tipo === "int" ? "numeric" : ["real", "euro", "pct"].includes(col.tipo) ? "decimal" : "";
+      return `<label class="f${largo ? " largo" : ""}"><span>${rot}</span><span class="sufixo"><input class="campo" data-campo="${chave}" value="${v}" autocomplete="off"${modo ? ` inputmode="${modo}"` : ""} enterkeyhint="done">${sufixo ? `<em>${sufixo}</em>` : ""}</span></label>`;
     };
     g.innerHTML = `
       <div class="gav-topo"><div><h2>${esc(p.nome)}</h2><p>Criado ${esc(dataHora(p.criadoEm))} · alterado ${esc(quando(p.atualizadoEm))}</p></div>
@@ -2007,14 +2057,14 @@
           <p class="ajuda">Usados em produtos novos. A cotação vale para todos os produtos. Partilhado entre os PCs.</p>
           <div class="formula-box">Custo (€) = Valor (R$) ÷ <b>Cotação</b><br>Venda (€) = Custo × (1 + <b>Comissão</b> + <b>Lucro</b> + <b>IVA</b>) + <b>Frete</b> + <b>Embalagem</b> + <b>Alfândega</b></div>
           <div class="form">
-            <label class="f"><span>Cotação (R$ por 1 €)</span><span class="sufixo"><input class="campo" data-cfg="cotacao" data-t="num" value="${eur("cotacao")}"><em>R$</em></span></label>
-            <label class="f"><span>Comissão padrão</span><span class="sufixo"><input class="campo" data-cfg="comissao" data-t="pct" value="${pct("comissao")}"><em>%</em></span></label>
-            <label class="f"><span>Lucro padrão</span><span class="sufixo"><input class="campo" data-cfg="lucro" data-t="pct" value="${pct("lucro")}"><em>%</em></span></label>
-            <label class="f"><span>IVA padrão</span><span class="sufixo"><input class="campo" data-cfg="iva" data-t="pct" value="${pct("iva")}"><em>%</em></span></label>
-            <label class="f"><span>Frete padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_transporte" data-t="num" value="${eur("custo_transporte")}"><em>€</em></span></label>
-            <label class="f"><span>Embalagem padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_embalagem" data-t="num" value="${eur("custo_embalagem")}"><em>€</em></span></label>
-            <label class="f"><span>IVA alfândega padrão</span><span class="sufixo"><input class="campo" data-cfg="iva_alfandega" data-t="num" value="${eur("iva_alfandega")}"><em>€</em></span></label>
-            <label class="f" title="Usado ao criar ou duplicar produtos. Códigos já usados são saltados. Deixe 0 para usar o maior código + 1."><span>Próximo código interno</span><input class="campo" data-cfg="proximoCodigo" data-t="int" value="${proximoCodigo()}"></label>
+            <label class="f"><span>Cotação (R$ por 1 €)</span><span class="sufixo"><input class="campo" data-cfg="cotacao" data-t="num" inputmode="decimal" value="${eur("cotacao")}"><em>R$</em></span></label>
+            <label class="f"><span>Comissão padrão</span><span class="sufixo"><input class="campo" data-cfg="comissao" data-t="pct" inputmode="decimal" value="${pct("comissao")}"><em>%</em></span></label>
+            <label class="f"><span>Lucro padrão</span><span class="sufixo"><input class="campo" data-cfg="lucro" data-t="pct" inputmode="decimal" value="${pct("lucro")}"><em>%</em></span></label>
+            <label class="f"><span>IVA padrão</span><span class="sufixo"><input class="campo" data-cfg="iva" data-t="pct" inputmode="decimal" value="${pct("iva")}"><em>%</em></span></label>
+            <label class="f"><span>Frete padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_transporte" data-t="num" inputmode="decimal" value="${eur("custo_transporte")}"><em>€</em></span></label>
+            <label class="f"><span>Embalagem padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_embalagem" data-t="num" inputmode="decimal" value="${eur("custo_embalagem")}"><em>€</em></span></label>
+            <label class="f"><span>IVA alfândega padrão</span><span class="sufixo"><input class="campo" data-cfg="iva_alfandega" data-t="num" inputmode="decimal" value="${eur("iva_alfandega")}"><em>€</em></span></label>
+            <label class="f" title="Usado ao criar ou duplicar produtos. Códigos já usados são saltados. Deixe 0 para usar o maior código + 1."><span>Próximo código interno</span><input class="campo" data-cfg="proximoCodigo" data-t="int" inputmode="numeric" value="${proximoCodigo()}"></label>
           </div>
           <div class="linha-acoes"><button class="btn" id="c-aplicar-padroes">${ico("camadas")}<span>Aplicar padrões aos produtos existentes…</span></button></div>
         </div>
@@ -2480,6 +2530,7 @@
    * INÍCIO
    * ===================================================================== */
   async function iniciar() {
+    $("#busca").placeholder = dicaTecla($("#busca").placeholder);
     let prefsGuardadas = {};
     try { prefsGuardadas = JSON.parse(localStorage.getItem("sbcadastro.prefs") || "{}") || {}; } catch (_) { /* usa os padrões */ }
     E.prefs = Object.assign({}, PREFS_PADRAO, prefsGuardadas);

@@ -703,5 +703,31 @@ select.g-editor { height: auto; }
 }
 @media (max-width: 380px) {
   .nav-item span { font-size: 9.5px; }
+}
+@media (max-width: 330px) {
   .gaveta .form, .modal .form { grid-template-columns: 1fr; }
 }
+
+/* ---------- telemóvel e tablet: toques rápidos e efeitos que não pesam ---------- */
+@media (max-width: 720px), (pointer: coarse) {
+  button, a, .lm-card, .rev-item, .nav-item, .g-mini, label.check, select { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  /* o desfoque de vidro e as bolhas animadas são o que mais gasta bateria/GPU no telemóvel */
+  .bolha { animation: none; will-change: auto; }
+  .vidro { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--vidro-forte); }
+  .modal-fundo { -webkit-backdrop-filter: none; backdrop-filter: none; background: color-mix(in srgb, var(--bg) 72%, transparent); }
+  .btn.rev-voltar { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .gaveta, .lista-mobile, .rev-detalhe, .ad-lista, .modal-corpo { overscroll-behavior: contain; }
+}
+@media (max-width: 720px) {
+  /* janelas e ficha do produto opacas: lê-se melhor e desenha mais depressa */
+  .modal.vidro, .modal.vidro.forte, .gaveta.vidro, .gaveta.vidro.forte { background: var(--bg-2); }
+  .lateral.vidro, .lateral { background: var(--bg-2); }
+  /* revendedor aberto: esconde o título e a pesquisa da lista para dar espaço à maleta */
+  #vista-revendedores:has(.rev-layout.detalhe) > .topo { display: none; }
+  .rev-cab-txt a.tel { color: var(--ouro); text-decoration: none; }
+  .gaveta .gav-topo h2 { font-size: 20px; }
+  .g-foto { aspect-ratio: 1 / 1; max-height: 60vh; }
+  .g-mini { width: 58px; height: 58px; }
+  .g-foto-acoes .btn { height: 40px; }
+}
+a.tel { color: inherit; }
