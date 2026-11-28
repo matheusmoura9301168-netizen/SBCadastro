@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.6.1";
+  const VERSAO = "2.7.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -2070,6 +2070,37 @@
   }
 
   /* ========================================================================
+   * AJUDA (conteúdo em js/ajuda.js)
+   * ===================================================================== */
+  function desenharAjuda() {
+    const v = $("#vista-ajuda");
+    if (!v.dataset.pronta) { v.innerHTML = window.SBAjuda.html(ico); v.dataset.pronta = "1"; ligarAjuda(v); }
+  }
+
+  function ligarAjuda(v) {
+    const busca = $("#ajuda-busca", v);
+    busca.placeholder = dicaTecla(busca.placeholder);
+    const topicos = $$(".ajuda-topico", v);
+    const textos = topicos.map((d) => semAcento(d.textContent));
+    busca.addEventListener("input", debounce(() => {
+      const termos = semAcento(busca.value).split(/\s+/).filter(Boolean);
+      let algum = false;
+      topicos.forEach((d, i) => {
+        const ok = !termos.length || termos.every((t) => textos[i].includes(t));
+        d.hidden = !ok; algum = algum || ok;
+        if (termos.length) d.open = ok;
+      });
+      $(".ajuda-vazio", v).hidden = algum;
+    }, 120));
+    $$("[data-aj]", v).forEach((a) => a.onclick = (e) => {
+      e.preventDefault();
+      const d = $("#aj-" + a.dataset.aj, v);
+      d.hidden = false; d.open = true;
+      d.scrollIntoView({ block: "start", behavior: document.documentElement.classList.contains("leve") ? "auto" : "smooth" });
+    });
+  }
+
+  /* ========================================================================
    * CONFIGURAÇÕES
    * ===================================================================== */
   function desenharConfig() {
@@ -2079,7 +2110,8 @@
     const ficheiro = location.protocol === "file:";
     const comp = Drive.compartilhado();
     $("#vista-config").innerHTML = `
-      <header class="topo"><div class="titulo"><h1>Configurações</h1><p>Fórmula, aparência, sincronização e dados</p></div></header>
+      <header class="topo"><div class="titulo"><h1>Configurações</h1><p>Fórmula, aparência, sincronização e dados</p></div>
+        <button class="btn" id="c-ajuda">${ico("ajuda")}<span>Ajuda</span></button></header>
       <div class="cfg">
         <div class="cartao vidro">
           <h3>Fórmula e valores padrão</h3>
@@ -2197,6 +2229,7 @@
     if ($("#c-desvincular", v)) $("#c-desvincular", v).onclick = desvincularCompartilhado;
     if ($("#c-sair", v)) $("#c-sair", v).onclick = () => { Drive.desconectar(); Sync.definirEstado("pronto"); desenharConfig(); toast("Drive desligado neste PC. Os dados continuam guardados aqui."); };
     $("#c-exp-json", v).onclick = exportarJSON;
+    $("#c-ajuda", v).onclick = () => irPara("ajuda");
     $("#c-imp-json", v).onclick = restaurarJSON;
     $("#c-exp-csv", v).onclick = () => { const vis = E.visiveis; E.visiveis = []; exportarCSV(); E.visiveis = vis; };
     $("#c-imp-csv", v).onclick = importarCSV;
@@ -2489,6 +2522,8 @@
     if (vista === "painel") desenharPainel();
     if (vista === "config") desenharConfig();
     if (vista === "revendedores") desenharRevendedores();
+    if (vista === "ajuda") { desenharAjuda(); Voltar.abrir("ajuda", () => irPara("config")); }
+    else Voltar.fechou("ajuda");
     if (vista === "produtos") { grade.redesenhar(); ListaMobile.redesenhar(); if (!ehMobile.matches) grade.focar(); } else fecharGaveta();
   }
 
@@ -2539,7 +2574,7 @@
         if (E.gavetaId && !grade.editando()) { e.preventDefault(); return fecharGaveta(); }
       }
       if (!$("#modal-fundo").hidden) return;
-      if (e.altKey && ["1", "2", "3", "4"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "revendedores", "painel", "config"][Number(e.key) - 1]); }
+      if (e.altKey && ["1", "2", "3", "4", "5"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "revendedores", "painel", "config", "ajuda"][Number(e.key) - 1]); }
       // Ctrl+N é reservado pelo Chrome (janela nova) — Alt+N funciona sempre
       if (e.altKey && !ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); return E.vista === "revendedores" ? editarRevendedor(null) : novo(); }
       if (!ctrl) return;

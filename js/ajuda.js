@@ -1,0 +1,217 @@
+/* =============================================================================
+ * SB Joias — Conteúdo da tela "Ajuda" (texto fixo, sem dados do utilizador).
+ * Cada tópico é um <details>; a pesquisa da tela filtra pelos textos.
+ * ========================================================================== */
+(function (root) {
+  "use strict";
+
+  const k = (t) => `<kbd>${t}</kbd>`;
+
+  const TOPICOS = [
+    {
+      id: "inicio", icone: "diamante", titulo: "Primeiros passos",
+      html: `
+        <p>O SB Joias guarda tudo <b>neste aparelho</b> (funciona até sem internet) e, com o Google Drive ligado, mantém os PCs e celulares com os mesmos dados.</p>
+        <ol>
+          <li>Abra o endereço do sistema no Chrome (ou Edge).</li>
+          <li><b>Instale como app</b> (opcional, recomendado): no PC, clique no ícone de instalar na barra de endereço; no Android, menu ⋮ → <b>Instalar app</b>; no iPhone (Safari), <b>Compartilhar → Adicionar à Tela de Início</b>.</li>
+          <li>Vá em <b>Configurações → Google Drive → Conectar e sincronizar</b> e entre com a <b>conta Google da loja</b>. Se aparecer “O Google não verificou este app”, clique em <b>Avançado → Acessar</b>.</li>
+          <li>Em <b>Nome deste PC</b>, dê um nome (ex.: “Balcão”).</li>
+          <li>Nos outros aparelhos, repita os passos 1 a 3 com a <b>mesma conta</b>: os dados aparecem sozinhos.</li>
+        </ol>
+        <p class="dica">Para ver uma versão nova do sistema, aperte ${k("Ctrl")} + ${k("F5")} (no celular, feche e abra o app). A versão aparece no fim de <b>Configurações</b>.</p>`,
+    },
+    {
+      id: "produtos", icone: "grade", titulo: "Produtos: cadastrar e editar",
+      html: `
+        <ul>
+          <li><b>Novo produto:</b> botão dourado <b>+ Novo produto</b> (ou ${k("Alt")} + ${k("N")}). Ele já recebe o próximo código interno livre.</li>
+          <li><b>Editar na tabela</b> (como no Excel): clique numa célula e escreva, ou ${k("Enter")}/${k("F2")}. ${k("Enter")} grava e desce, ${k("Tab")} grava e vai para a direita, ${k("Esc")} cancela.</li>
+          <li><b>Fórmulas:</b> nos valores pode escrever contas, por exemplo <code>= 30 + 15</code> ou <code>=45*1,1</code>. A barra <b>fx</b> mostra o valor da célula selecionada.</li>
+          <li><b>Copiar e colar do Excel:</b> selecione células e use ${k("Ctrl")} + ${k("C")} / ${k("Ctrl")} + ${k("V")}. Colar uma coluna do Excel preenche várias linhas de uma vez.</li>
+          <li><b>Ficha do produto:</b> clique no ícone ao lado do número da linha (no celular, toque no cartão). Ali estão todos os campos, a composição do preço e as fotos.</li>
+          <li><b>Selecionar várias linhas:</b> ${k("Shift")} + clique (intervalo) ou ${k("Ctrl")} + clique (uma a uma).</li>
+          <li><b>Duplicar:</b> ${k("Ctrl")} + ${k("D")} ou o botão de copiar. <b>Excluir:</b> ${k("Delete")} ou o botão da lixeira.</li>
+          <li><b>Desfazer</b> a última alteração: ${k("Ctrl")} + ${k("Z")} ou a seta de voltar na barra.</li>
+        </ul>
+        <h4>Colunas</h4>
+        <p><b>Estoque geral</b> = peças guardadas na loja. <b>Em maletas</b> = peças com os revendedores. <b>Preço venda</b> é calculado pela fórmula (não se escreve à mão). Clique no título de uma coluna para ordenar; o botão de colunas mostra/esconde as que não usa.</p>`,
+    },
+    {
+      id: "pesquisa", icone: "busca", titulo: "Pesquisar e filtrar",
+      html: `
+        <ul>
+          <li>A <b>pesquisa</b> procura no nome, códigos, categoria e observações, sem ligar a acentos. Várias palavras = o produto tem de ter todas. Atalho: ${k("Ctrl")} + ${k("F")}.</li>
+          <li><b>Filtros:</b> categoria, faixa de preço, faixa de lucro e estoque (<i>Em estoque</i>, <i>Esgotados</i>, <i>Cód. interno repetido</i>). No celular ficam no botão do funil.</li>
+          <li>O <b>x</b> ao lado dos filtros limpa tudo.</li>
+          <li>O rodapé mostra os totais <b>só do que está filtrado</b>: linhas, estoque, peças em maletas, valor do estoque…</li>
+        </ul>`,
+    },
+    {
+      id: "preco", icone: "calc", titulo: "Como o preço de venda é calculado",
+      html: `
+        <p class="formula">Custo (€) = Valor (R$) ÷ Cotação<br>Venda (€) = Custo × (1 + Comissão + Lucro + IVA) + Frete + Embalagem + Alfândega</p>
+        <ul>
+          <li>A <b>cotação</b> fica em <b>Configurações</b> e vale para todos os produtos: ao mudá-la, todos os preços são recalculados.</li>
+          <li>Comissão, lucro, IVA, frete, embalagem e alfândega têm um <b>valor padrão</b> (Configurações) usado nos produtos novos, mas cada produto pode ter o seu.</li>
+          <li><b>Aplicar padrões aos produtos existentes…</b> (Configurações) copia os padrões para os produtos já cadastrados.</li>
+          <li>Na ficha do produto, a barra colorida mostra de onde vem cada parte do preço.</li>
+        </ul>`,
+    },
+    {
+      id: "lote", icone: "camadas", titulo: "Mudar muitos produtos de uma vez",
+      html: `
+        <ul>
+          <li><b>Ajuste em lote</b> (ícone de camadas): definir ou somar lucro, comissão, IVA, reajustar o valor em %, definir frete/embalagem/alfândega, categoria ou estoque. Escolha se vale para as <b>linhas selecionadas</b>, as <b>linhas filtradas</b> ou <b>todos os produtos</b>.</li>
+          <li><b>Localizar e substituir</b> (${k("Ctrl")} + ${k("H")}): troca um texto por outro nos nomes, códigos ou observações.</li>
+          <li><b>Rateio de frete</b> (ícone do caminhão): divide o frete total de um lote pelas peças e aplica a cada produto.</li>
+          <li>Tudo isto pode ser desfeito com ${k("Ctrl")} + ${k("Z")}.</li>
+        </ul>`,
+    },
+    {
+      id: "codigos", icone: "alerta", titulo: "Códigos internos",
+      html: `
+        <ul>
+          <li>Produto novo ou duplicado recebe o <b>próximo código livre</b>. Em <b>Configurações → Próximo código interno</b> escolhe a partir de que número continua (códigos já usados são saltados).</li>
+          <li>Um código <b>repetido</b> aparece a <span class="vermelho">vermelho</span> na tabela, com um aviso ao escrever, e na ficha mostra em que outro produto está.</li>
+          <li>Para corrigir todos de uma vez: filtro de estoque → <b>Cód. interno repetido</b>.</li>
+        </ul>`,
+    },
+    {
+      id: "fotos", icone: "foto", titulo: "Fotos dos produtos",
+      html: `
+        <ul>
+          <li>Abra a ficha do produto → <b>Adicionar fotos</b>. Pode escolher várias de uma vez (até <b>6 por produto</b>). No celular, abre a câmera ou a galeria.</li>
+          <li>As fotos aparecem <b>só na ficha do produto</b>, para a lista continuar rápida. Clique nas miniaturas para trocar a foto grande e na foto para ampliar.</li>
+          <li><b>Usar como principal</b> põe a foto escolhida em primeiro; <b>Remover</b> apaga a foto mostrada.</li>
+          <li>As fotos são reduzidas automaticamente e guardadas no Google Drive (pasta <i>SBCadastro/Fotos</i>), por isso é preciso ter o Drive ligado e internet.</li>
+        </ul>`,
+    },
+    {
+      id: "revendedores", icone: "pessoas", titulo: "Revendedores e maletas",
+      html: `
+        <ol>
+          <li><b>Revendedores → + Novo revendedor</b> (${k("Alt")} + ${k("N")}): nome, telefone, cidade, documento e <b>comissão</b>.</li>
+          <li>Abra o revendedor → <b>Adicionar produtos</b>: pesquise, escolha a quantidade e clique em <b>+</b>. As peças <b>saem do estoque geral</b> e entram na maleta. Dica: escreva o código exato e ${k("Enter")} põe 1 peça.</li>
+          <li><b>Romaneio</b>: imprime a lista da maleta com espaço para assinaturas, para entregar ao revendedor.</li>
+        </ol>
+        <h4>Quando o revendedor volta (conferência)</h4>
+        <ol>
+          <li>Na tabela da maleta, <b>marque as peças que ele diz que vendeu</b> (e quantas, se tiver mais de uma).</li>
+          <li>Clique em <b>Registar como vendidas</b>. As não marcadas continuam na maleta.</li>
+          <li>Para devolver peças ao estoque geral: o botão de voltar na linha, ou <b>Devolver tudo</b>.</li>
+          <li>Quando ele pagar, clique em <b>Registar acerto pago</b>. O acerto mostra <b>vendido − comissão = a receber</b>.</li>
+        </ol>
+        <h4>Marquei uma venda por engano</h4>
+        <p>Logo a seguir, o aviso no canto tem o botão <b>Desfazer</b>. Depois, no <b>Histórico</b> do revendedor, cada “Vendido” tem o botão <b>Desfazer</b>: a peça volta para a maleta e sai do acerto. Vendas que já entraram num acerto pago não podem ser desfeitas.</p>`,
+    },
+    {
+      id: "painel", icone: "painel", titulo: "Painel e relatórios",
+      html: `
+        <ul>
+          <li><b>Inventário:</b> nº de produtos, estoque geral, peças em maletas, valor de venda do estoque, lucro potencial e esgotados (clique para ver a lista).</li>
+          <li><b>Vendas:</b> escolha o período (este mês, mês passado, 30 dias, este ano, tudo) para ver o vendido, peças, comissões e o que fica para a loja.</li>
+          <li><b>Por revendedor</b>, <b>Mais vendidos</b> e <b>Paradas nas maletas</b> (peças há mais de 15–180 dias com o mesmo revendedor). Clique numa linha para abrir o revendedor.</li>
+          <li><b>Exportar vendas</b> gera um CSV do período (abre no Excel).</li>
+          <li><b>Relatório para imprimir</b> (barra dos produtos) imprime a lista de produtos com preços e totais.</li>
+        </ul>`,
+    },
+    {
+      id: "drive", icone: "nuvem", titulo: "Google Drive, sincronização e backups",
+      html: `
+        <ul>
+          <li>Cada alteração fica gravada <b>na hora</b> neste aparelho. Com o Drive ligado, é enviada uns segundos depois e as dos outros aparelhos chegam a cada poucos minutos (configurável).</li>
+          <li>${k("Ctrl")} + ${k("S")} ou o botão da nuvem sincroniza na hora. A cor do botão mostra o estado.</li>
+          <li>Se dois aparelhos mudarem o mesmo produto, fica a alteração mais recente.</li>
+          <li><b>Backups:</b> uma cópia por dia em <i>SBCadastro/Backups</i> no Drive (ficam as últimas 30). Em <b>Configurações</b> também pode <b>Exportar cópia completa (.json)</b> e <b>Restaurar</b>.</li>
+          <li>O login do Google dura cerca de 1 hora; depois disso o próximo clique no app renova-o sozinho (pode piscar uma janelinha do Google).</li>
+        </ul>
+        <h4>Dar acesso a outra conta Google</h4>
+        <ol>
+          <li>No Google Drive do dono, botão direito na pasta <b>SBCadastro → Compartilhar</b> → e-mail da pessoa como <b>Editor</b>.</li>
+          <li>A pessoa abre o sistema → <b>Configurações → Google Drive → Usar dados compartilhados…</b>, entra com a conta dela e escolhe <b>sbcadastro-dados.json</b> em “Compartilhados comigo”.</li>
+          <li>Para tirar o acesso, basta remover a pessoa do compartilhamento da pasta.</li>
+        </ol>`,
+    },
+    {
+      id: "csv", icone: "importar", titulo: "Importar e exportar planilhas (CSV)",
+      html: `
+        <ul>
+          <li><b>Importar CSV</b> (barra dos produtos ou Configurações): aceita o CSV do sistema antigo, o CSV exportado pelo SB Joias e planilhas com colunas como nome, código, valor, comissão, lucro, IVA, frete, quantidade… O app mostra um resumo antes de gravar.</li>
+          <li><b>Exportar CSV</b>: exporta os produtos (os filtrados, se houver filtro) com custo e preço de venda, pronto para abrir no Excel.</li>
+          <li>Antes de importar, confira a <b>cotação</b> e os <b>padrões</b> em Configurações.</li>
+        </ul>`,
+    },
+    {
+      id: "celular", icone: "maleta", titulo: "No celular",
+      html: `
+        <ul>
+          <li>O menu fica embaixo; os produtos aparecem em cartões (toque para abrir a ficha) e os filtros ficam no botão do funil.</li>
+          <li>O botão <b>voltar</b> do celular fecha a janela, a ficha ou a maleta aberta, sem sair do app.</li>
+          <li>Os campos de valores abrem o teclado numérico; o telefone do revendedor liga com um toque.</li>
+          <li>Instale na tela inicial para abrir como app e não perder os dados locais (o iPhone apaga dados de sites não instalados que ficam muito tempo sem uso; com o Drive ligado, voltam na sincronização).</li>
+        </ul>`,
+    },
+    {
+      id: "aparencia", icone: "sol", titulo: "Aparência e modo leve",
+      html: `
+        <ul>
+          <li><b>Tema:</b> preto &amp; dourado ou branco &amp; dourado (Configurações ou o botão do sol/lua na barra lateral).</li>
+          <li><b>Modo leve</b> (Configurações): tira desfoque, sombras e animações para PCs mais fracos. Liga sozinho na primeira vez num aparelho com poucos recursos.</li>
+        </ul>`,
+    },
+    {
+      id: "atalhos", icone: "config", titulo: "Atalhos de teclado",
+      html: `
+        <table class="atalhos">
+          <tr><td>${k("Alt")} + ${k("1")} … ${k("5")}</td><td>Produtos · Revendedores · Painel · Configurações · Ajuda</td></tr>
+          <tr><td>${k("Alt")} + ${k("N")}</td><td>Novo produto (ou novo revendedor, na tela Revendedores)</td></tr>
+          <tr><td>${k("Ctrl")} + ${k("F")}</td><td>Pesquisar</td></tr>
+          <tr><td>${k("Ctrl")} + ${k("S")}</td><td>Sincronizar com o Google Drive</td></tr>
+          <tr><td>${k("Ctrl")} + ${k("Z")}</td><td>Desfazer</td></tr>
+          <tr><td>${k("Ctrl")} + ${k("D")}</td><td>Duplicar linha</td></tr>
+          <tr><td>${k("Ctrl")} + ${k("H")}</td><td>Localizar e substituir</td></tr>
+          <tr><td>${k("Delete")}</td><td>Excluir linhas selecionadas</td></tr>
+          <tr><td>${k("Enter")} / ${k("F2")}</td><td>Editar a célula · ${k("Enter")} grava e desce</td></tr>
+          <tr><td>${k("Tab")} / ${k("Shift")} + ${k("Tab")}</td><td>Célula à direita / à esquerda</td></tr>
+          <tr><td>Setas · ${k("PgUp")} ${k("PgDn")} · ${k("Ctrl")} + ${k("Home")}/${k("End")}</td><td>Andar pela tabela</td></tr>
+          <tr><td>${k("Ctrl")} + ${k("A")} · ${k("Ctrl")} + ${k("C")} · ${k("Ctrl")} + ${k("V")}</td><td>Selecionar tudo · copiar · colar</td></tr>
+          <tr><td>${k("Esc")}</td><td>Cancelar edição / fechar janela ou ficha</td></tr>
+        </table>`,
+    },
+    {
+      id: "problemas", icone: "alerta", titulo: "Problemas comuns",
+      html: `
+        <dl>
+          <dt>Um aparelho não mostra os produtos dos outros</dt>
+          <dd>Ele entrou com <b>outra conta Google</b>. Em Configurações → Google Drive, clique em <b>Desligar</b> e entre com a conta da loja (ou use “Usar dados compartilhados…”).</dd>
+          <dt>“O navegador bloqueou a janela de login”</dt>
+          <dd>Permita pop-ups para o endereço do sistema (ícone na barra de endereço) e tente de novo.</dd>
+          <dt>O botão da nuvem está dourado com “Entrar no Google Drive”</dt>
+          <dd>O login expirou. Clique nele: nada se perde, as alterações ficam guardadas e são enviadas a seguir.</dd>
+          <dt>Ainda aparece a versão antiga</dt>
+          <dd>${k("Ctrl")} + ${k("F5")}. No app instalado, feche e abra de novo.</dd>
+          <dt>Apaguei algo por engano</dt>
+          <dd>${k("Ctrl")} + ${k("Z")} logo a seguir. Se já passou muito tempo, use um backup: Configurações → <b>Restaurar cópia (.json)</b>, ou o ficheiro do dia em <i>SBCadastro/Backups</i> no Drive.</dd>
+          <dt>A foto não aparece</dt>
+          <dd>As fotos precisam de internet na primeira vez em cada aparelho. Confira se o Drive está ligado.</dd>
+        </dl>`,
+    },
+  ];
+
+  /** HTML completo da tela de ajuda. `ico(nome)` devolve o SVG do ícone. */
+  function html(ico) {
+    return `
+      <header class="topo"><div class="titulo"><h1>Ajuda</h1><p>Como usar o SB Joias</p></div>
+        <label class="busca vidro">${ico("busca")}<input id="ajuda-busca" type="search" placeholder="Procurar na ajuda… (ex.: maleta, foto, acerto)" autocomplete="off" spellcheck="false"></label></header>
+      <nav class="ajuda-indice">${TOPICOS.map((t) => `<a href="#aj-${t.id}" data-aj="${t.id}">${ico(t.icone)}<span>${t.titulo}</span></a>`).join("")}</nav>
+      <div class="ajuda-lista">
+        ${TOPICOS.map((t, i) => `<details class="cartao vidro ajuda-topico" id="aj-${t.id}"${i === 0 ? " open" : ""}>
+          <summary>${ico(t.icone)}<span>${t.titulo}</span></summary>
+          <div class="ajuda-corpo">${t.html}</div></details>`).join("")}
+        <p class="nada ajuda-vazio" hidden>Nada encontrado. Tente outra palavra.</p>
+      </div>`;
+  }
+
+  root.SBAjuda = { html, TOPICOS };
+})(globalThis);
