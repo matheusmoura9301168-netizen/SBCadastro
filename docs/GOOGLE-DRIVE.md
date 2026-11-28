@@ -6,8 +6,7 @@ Tempo: ~15 minutos, uma única vez. Não precisa de cartão de crédito.
 
 - **Uma conta Google para a loja.** Os **3 PCs têm de entrar com a mesma conta**.
   Os dados ficam no Drive dessa conta. Os 15 GB grátis sobram: 1 000 produtos ocupam menos de 1 MB.
-- **O endereço onde o app está publicado** (ex.: `https://sbcadastro.pages.dev` ou
-  `https://<utilizador>.github.io/SBCadastro`). O Google só aceita o login a partir de um endereço `https://`.
+- **O endereço do app:** <https://matheusmoura9301168-netizen.github.io/SBCadastro/>. O Google só aceita o login a partir de um endereço `https://`.
   Aberto como ficheiro (`file://`), o app funciona, mas não sincroniza.
 
 ## Passo a passo no Google Cloud Console
@@ -28,8 +27,7 @@ Tempo: ~15 minutos, uma única vez. Não precisa de cartão de crédito.
    - Tipo de aplicação: **Aplicação Web**
    - Nome: `SBCadastro Web`
    - **Origens JavaScript autorizadas** → **Adicionar URI**:
-     - o endereço do app, **só a origem**, sem caminho nem barra final.
-       Ex.: `https://sbcadastro.pages.dev` ou `https://utilizador.github.io`
+     - `https://matheusmoura9301168-netizen.github.io` (**só a origem**: sem `/SBCadastro` e sem barra final)
      - (opcional, para testes no PC do programador) `http://localhost:5173`
    - **URIs de redirecionamento**: deixe vazio.
    - **Criar** → copie o **ID do cliente** (termina em `.apps.googleusercontent.com`).

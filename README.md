@@ -1,5 +1,7 @@
 # SBCadastro
 
+**App:** <https://matheusmoura9301168-netizen.github.io/SBCadastro/>
+
 Gestão e precificação de joalharia. App web instalável (PWA), sem servidor e sem custos,
 que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
 
