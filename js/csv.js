@@ -1,12 +1,12 @@
 /* =============================================================================
- * DuoTec — Importação / exportação CSV (puro, sem DOM).
+ * SBCadastro — Importação / exportação CSV (puro, sem DOM).
  * - Deteta ";" "," ou TAB e respeita aspas.
  * - Lê o CSV antigo do sistema Python (percentagens em fração: 0.5)
- *   e o CSV novo do DuoTec (colunas *_pct em pontos percentuais: 50).
+ *   e o CSV novo do SBCadastro (colunas *_pct em pontos percentuais: 50).
  * ========================================================================== */
 (function (root) {
   "use strict";
-  const C = root.DuoCalc || (typeof require !== "undefined" ? require("./calc.js") : null);
+  const C = root.SBCalc || (typeof require !== "undefined" ? require("./calc.js") : null);
 
   function detetarDelimitador(texto) {
     const linha = texto.split(/\r?\n/, 1)[0] || "";
@@ -141,6 +141,6 @@
   }
 
   const api = { detetarDelimitador, parseCSV, importar, exportar };
-  root.DuoCSV = api;
+  root.SBCSV = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

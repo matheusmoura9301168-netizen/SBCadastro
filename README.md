@@ -1,4 +1,4 @@
-# DuoTec · Joalharia
+# SBCadastro
 
 Gestão e precificação de joalharia. App web instalável (PWA), sem servidor e sem custos,
 que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
@@ -84,7 +84,7 @@ Para ligar o Google Drive, veja **[docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md)**
 
 ## Como a sincronização resolve conflitos
 
-Cada produto guarda `atualizadoEm`. Ao sincronizar, o app baixa `duotec-dados.json` do Drive e funde por produto,
+Cada produto guarda `atualizadoEm`. Ao sincronizar, o app baixa `sbcadastro-dados.json` do Drive e funde por produto,
 ficando com a versão mais recente. Depois envia o resultado se houver novidades. As exclusões ficam como "lápides" durante 180 dias,
 para que um PC desatualizado não ressuscite um produto apagado.
 

@@ -1,5 +1,5 @@
 /* =============================================================================
- * DuoTec — Motor de cálculo (puro, sem DOM). Funciona no navegador e no Node.
+ * SBCadastro — Motor de cálculo (puro, sem DOM). Funciona no navegador e no Node.
  *
  * Fórmula (mantida do sistema original):
  *   Custo (€)  = Valor (R$) ÷ Cotação
@@ -195,6 +195,6 @@
     formatarEuro, formatarReal, formatarPct,
   };
 
-  root.DuoCalc = api;
+  root.SBCalc = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

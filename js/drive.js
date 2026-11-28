@@ -1,21 +1,21 @@
 /* =============================================================================
- * DuoTec — Cliente do Google Drive (REST v3 + Google Identity Services).
+ * SBCadastro — Cliente do Google Drive (REST v3 + Google Identity Services).
  * Permissão usada: drive.file → o app só vê os ficheiros que ele próprio criou.
  * Estrutura no Drive do cliente:
- *   DuoTec Joalharia/
- *     duotec-dados.json          ← dados atuais (partilhado entre os PCs)
- *     Backups/duotec-AAAA-MM-DD.json  ← 1 cópia por dia, guarda as últimas 30
+ *   SBCadastro/
+ *     sbcadastro-dados.json          ← dados atuais (partilhado entre os PCs)
+ *     Backups/sbcadastro-AAAA-MM-DD.json  ← 1 cópia por dia, guarda as últimas 30
  * ========================================================================== */
 (function (root) {
   "use strict";
   const SCOPE = "https://www.googleapis.com/auth/drive.file";
   const API = "https://www.googleapis.com/drive/v3";
   const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
-  const PASTA = "DuoTec Joalharia";
+  const PASTA = "SBCadastro";
   const PASTA_BACKUP = "Backups";
-  const ARQUIVO = "duotec-dados.json";
+  const ARQUIVO = "sbcadastro-dados.json";
   const MANTER_BACKUPS = 30;
-  const CHAVE_TOKEN = "duotec.token";
+  const CHAVE_TOKEN = "sbcadastro.token";
 
   let clientId = "";
   let tokenClient = null;
@@ -83,14 +83,14 @@
         err && err.type === "popup_closed" ? "Janela de login fechada antes de terminar." :
         err && err.type === "popup_failed_to_open" ? "O navegador bloqueou a janela de login. Permita pop-ups para este site." :
         "Falha no login Google."));
-      tokenClient.requestAccessToken({ prompt: localStorage.getItem("duotec.jaAutorizou") ? "" : "consent" });
-    }).then((tok) => { localStorage.setItem("duotec.jaAutorizou", "1"); return tok; });
+      tokenClient.requestAccessToken({ prompt: localStorage.getItem("sbcadastro.jaAutorizou") ? "" : "consent" });
+    }).then((tok) => { localStorage.setItem("sbcadastro.jaAutorizou", "1"); return tok; });
   }
 
   function desconectar() {
     const t = lerToken();
     localStorage.removeItem(CHAVE_TOKEN);
-    localStorage.removeItem("duotec.jaAutorizou");
+    localStorage.removeItem("sbcadastro.jaAutorizou");
     cacheIds = {};
     if (t && root.google && root.google.accounts) root.google.accounts.oauth2.revoke(t.access_token, () => {});
   }
@@ -174,7 +174,7 @@
       });
       return (await r.json()).modifiedTime;
     }
-    const limite = "duotec" + Math.random().toString(36).slice(2);
+    const limite = "sbcadastro" + Math.random().toString(36).slice(2);
     const meta = { name: ARQUIVO, parents: [cacheIds.pasta], mimeType: "application/json" };
     const corpo = `--${limite}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
       `--${limite}\r\nContent-Type: application/json\r\n\r\n${texto}\r\n--${limite}--`;
@@ -191,7 +191,7 @@
     if (!cacheIds.arquivo) return false;
     await garantirPastas();
     const hoje = new Date().toISOString().slice(0, 10);
-    const nome = `duotec-${hoje}.json`;
+    const nome = `sbcadastro-${hoje}.json`;
     if (await procurar(nome, cacheIds.backup, false)) return false;
     await pedido(`${API}/files/${cacheIds.arquivo}/copy?fields=id`, {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -205,5 +205,5 @@
     return true;
   }
 
-  root.DuoDrive = { configurar, configurado, temToken, conectar, desconectar, baixar, enviar, backupDiario };
+  root.SBDrive = { configurar, configurado, temToken, conectar, desconectar, baixar, enviar, backupDiario };
 })(globalThis);

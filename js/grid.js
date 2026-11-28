@@ -1,5 +1,5 @@
 /* =============================================================================
- * DuoTec — Grade virtualizada estilo Excel.
+ * SBCadastro — Grade virtualizada estilo Excel.
  * Só desenha as linhas visíveis (≈30), por isso 10 000+ produtos rolam lisos.
  * Teclado: setas, Enter/F2 editar, Tab, Esc, Home/End, PgUp/PgDn,
  *          digitar = começa a editar, Ctrl+A, Ctrl+C (TSV), Ctrl+V (cola em coluna).
@@ -9,7 +9,7 @@
 
   const BUFFER = 8;
 
-  class DuoGrid {
+  class SBGrid {
     constructor(el, opcoes) {
       this.el = el;
       this.o = opcoes;
@@ -411,5 +411,5 @@
     }
   }
 
-  root.DuoGrid = DuoGrid;
+  root.SBGrid = SBGrid;
 })(globalThis);

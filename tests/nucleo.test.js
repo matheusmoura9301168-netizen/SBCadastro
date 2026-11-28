@@ -149,5 +149,5 @@ test("pacote do Drive valida formato", () => {
   const pac = S.montarPacote([{ id: "1" }], { atualizadoEm: 1 });
   assert.equal(S.lerPacote(JSON.stringify(pac)).produtos.length, 1);
   assert.throws(() => S.lerPacote('{"x":1}'));
-  assert.throws(() => S.lerPacote({ app: "DuoTec", formato: 99, produtos: [] }));
+  assert.throws(() => S.lerPacote({ app: "SBCadastro", formato: 99, produtos: [] }));
 });

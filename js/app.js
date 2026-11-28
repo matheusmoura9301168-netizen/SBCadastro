@@ -1,9 +1,9 @@
 /* =============================================================================
- * DuoTec — Aplicação (estado, tabela, ações, painel, configurações, sync).
+ * SBCadastro — Aplicação (estado, tabela, ações, painel, configurações, sync).
  * ========================================================================== */
 (function () {
   "use strict";
-  const C = window.DuoCalc, CSV = window.DuoCSV, SC = window.DuoSyncCore, DB = window.DuoDB, Drive = window.DuoDrive;
+  const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive;
   const VERSAO = "2.0.0";
 
   /* ========================================================================
@@ -55,7 +55,7 @@
     return Object.assign({}, C.PADROES, { categorias: C.CATEGORIAS_PADRAO.slice(), atualizadoEm: 0, dispositivo: "" });
   }
 
-  function salvarPrefs() { localStorage.setItem("duotec.prefs", JSON.stringify(E.prefs)); }
+  function salvarPrefs() { localStorage.setItem("sbcadastro.prefs", JSON.stringify(E.prefs)); }
 
   async function salvarConfig(mudancas) {
     E.config = Object.assign({}, E.config, mudancas, { atualizadoEm: agora(), dispositivo: E.dispositivo });
@@ -458,7 +458,7 @@
    * ===================================================================== */
   let grade;
   function criarGrade() {
-    grade = new window.DuoGrid($("#grade"), {
+    grade = new window.SBGrid($("#grade"), {
       formatar: formatarCelula,
       valorEdicao,
       valorCopia,
@@ -908,7 +908,7 @@
   function exportarCSV() {
     const lista = E.visiveis.length ? E.visiveis : vivos();
     if (!lista.length) return toast("Não há produtos para exportar.");
-    baixarArquivo(`duotec-produtos-${new Date().toISOString().slice(0, 10)}.csv`, CSV.exportar(lista, E.config), "text/csv;charset=utf-8");
+    baixarArquivo(`sbcadastro-produtos-${new Date().toISOString().slice(0, 10)}.csv`, CSV.exportar(lista, E.config), "text/csv;charset=utf-8");
     toast(`${fmtInt.format(lista.length)} produto(s) exportado(s)${filtrosAtivos() ? " (só os filtrados)" : ""}`, "ok");
   }
 
@@ -933,7 +933,7 @@
     }
     const filtros = [F.busca && `pesquisa “${F.busca}”`, F.cat && `categoria ${F.cat}`, F.preco && "faixa de preço", F.lucro && "faixa de lucro",
       F.estoque && (F.estoque === "com" ? "em estoque" : "esgotados")].filter(Boolean).join(", ");
-    const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório de inventário — DuoTec</title><style>
+    const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório de inventário — SBCadastro</title><style>
       body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
       header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:8px}
       h1{font:600 26px Georgia,serif;margin:0;color:#8a6812} header p{margin:0;color:#555}
@@ -942,7 +942,7 @@
       th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#666} .n{text-align:right;font-variant-numeric:tabular-nums}
       tfoot td{font-weight:600;border-bottom:0} .resumo{display:flex;gap:28px;margin:14px 0 4px} .resumo b{display:block;font:600 20px Georgia,serif;color:#8a6812}
       @page{margin:14mm} tr{break-inside:avoid}</style></head><body>
-      <header><div><h1>DuoTec · Relatório de inventário</h1><p>${esc(dataHora(agora()))}${filtros ? " · filtro: " + esc(filtros) : ""}</p></div></header>
+      <header><div><h1>SBCadastro · Relatório de inventário</h1><p>${esc(dataHora(agora()))}${filtros ? " · filtro: " + esc(filtros) : ""}</p></div></header>
       <div class="resumo"><div>Produtos<b>${fmtInt.format(lista.length)}</b></div><div>Peças<b>${fmtInt.format(totalPecas)}</b></div><div>Valor do estoque<b>${esc(C.formatarEuro(totalValor))}</b></div></div>
       ${corpo}</body></html>`;
     const fr = document.createElement("iframe");
@@ -1106,7 +1106,7 @@
         <div class="cartao vidro" id="c-drive">
           <h3>Google Drive</h3>
           <p class="ajuda">Os dados ficam sempre gravados neste PC. Com o Drive ligado, são enviados e recebidos dos outros PCs automaticamente.</p>
-          <div class="estado-drive ${Sync.estado === "ok" ? "ok" : ""}">${ico(Drive.temToken() ? "nuvem-ok" : "nuvem")}<div><b>${esc(Sync.textoEstado())}</b><span>Última sincronização: ${esc(quando(Sync.meta.ultima))} · backups diários na pasta “DuoTec Joalharia/Backups”</span></div></div>
+          <div class="estado-drive ${Sync.estado === "ok" ? "ok" : ""}">${ico(Drive.temToken() ? "nuvem-ok" : "nuvem")}<div><b>${esc(Sync.textoEstado())}</b><span>Última sincronização: ${esc(quando(Sync.meta.ultima))} · backups diários na pasta “SBCadastro/Backups”</span></div></div>
           ${ficheiro ? `<div class="aviso">${ico("alerta")}<span>Aberto como ficheiro local: o Google não permite login assim. Abra pelo endereço do site/app instalado para sincronizar.</span></div>` : ""}
           <label class="f"><span>ID do cliente OAuth (Google Cloud)</span><input class="campo" id="c-client" value="${esc(pr.clientId)}" placeholder="0000000000-xxxx.apps.googleusercontent.com" spellcheck="false"></label>
           <div class="form">
@@ -1131,7 +1131,7 @@
             <button class="btn" id="c-imp-csv">${ico("importar")}<span>Importar CSV</span></button>
           </div>
           <div class="linha-acoes"><button class="btn perigo" id="c-zerar">${ico("lixo")}<span>Apagar todos os produtos…</span></button></div>
-          <p class="ajuda">DuoTec ${VERSAO} · dispositivo ${esc(E.dispositivo.slice(0, 8))}</p>
+          <p class="ajuda">SBCadastro ${VERSAO} · dispositivo ${esc(E.dispositivo.slice(0, 8))}</p>
         </div>
       </div>`;
     ligarConfig();
@@ -1214,7 +1214,7 @@
 
   function exportarJSON() {
     const pac = SC.montarPacote([...E.produtos.values()], E.config);
-    baixarArquivo(`duotec-copia-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(pac), "application/json");
+    baixarArquivo(`sbcadastro-copia-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(pac), "application/json");
     toast("Cópia completa exportada", "ok");
   }
 
@@ -1456,11 +1456,11 @@
    * INÍCIO
    * ===================================================================== */
   async function iniciar() {
-    try { E.prefs = Object.assign({}, PREFS_PADRAO, JSON.parse(localStorage.getItem("duotec.prefs") || "{}")); }
+    try { E.prefs = Object.assign({}, PREFS_PADRAO, JSON.parse(localStorage.getItem("sbcadastro.prefs") || "{}")); }
     catch (_) { E.prefs = Object.assign({}, PREFS_PADRAO); }
-    if (!E.prefs.clientId && window.DUOTEC_CLIENT_ID) E.prefs.clientId = window.DUOTEC_CLIENT_ID;
-    E.dispositivo = localStorage.getItem("duotec.dispositivo") || novoId();
-    localStorage.setItem("duotec.dispositivo", E.dispositivo);
+    if (!E.prefs.clientId && window.SBCADASTRO_CLIENT_ID) E.prefs.clientId = window.SBCADASTRO_CLIENT_ID;
+    E.dispositivo = localStorage.getItem("sbcadastro.dispositivo") || novoId();
+    localStorage.setItem("sbcadastro.dispositivo", E.dispositivo);
     definirTema(E.prefs.tema);
 
     E.config = Object.assign(configPadrao(), await DB.lerMeta("config", {}));
@@ -1480,7 +1480,7 @@
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
     }
-    window.DuoTec = { E, Sync, aplicarFiltros, confirmarMudancas, produtoNovo, versao: VERSAO }; // para diagnóstico na consola
+    window.SBCadastro = { E, Sync, aplicarFiltros, confirmarMudancas, produtoNovo, versao: VERSAO }; // para diagnóstico na consola
   }
 
   iniciar().catch((err) => {

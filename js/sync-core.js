@@ -1,5 +1,5 @@
 /* =============================================================================
- * DuoTec — Lógica de fusão entre PCs (pura, testável no Node).
+ * SBCadastro — Lógica de fusão entre PCs (pura, testável no Node).
  *
  * Cada produto tem `atualizadoEm` (ms). Ao sincronizar, para cada id vence a
  * versão mais recente. Exclusões viram "lápides" (excluido: true) para que um
@@ -69,21 +69,21 @@
   }
 
   function montarPacote(produtos, config) {
-    return { app: "DuoTec", formato: FORMATO, geradoEm: Date.now(), config, produtos };
+    return { app: "SBCadastro", formato: FORMATO, geradoEm: Date.now(), config, produtos };
   }
 
   function lerPacote(json) {
     const obj = typeof json === "string" ? JSON.parse(json) : json;
-    if (!obj || obj.app !== "DuoTec" || !Array.isArray(obj.produtos)) {
-      throw new Error("Ficheiro do Drive não é um pacote DuoTec válido.");
+    if (!obj || obj.app !== "SBCadastro" || !Array.isArray(obj.produtos)) {
+      throw new Error("Ficheiro do Drive não é um pacote SBCadastro válido.");
     }
     if (obj.formato > FORMATO) {
-      throw new Error("Os dados no Drive foram gravados por uma versão mais nova do DuoTec. Atualize este PC (Ctrl+F5).");
+      throw new Error("Os dados no Drive foram gravados por uma versão mais nova do SBCadastro. Atualize este PC (Ctrl+F5).");
     }
     return obj;
   }
 
   const api = { LAPIDE_DIAS, venceA, fundirProdutos, fundirConfig, montarPacote, lerPacote };
-  root.DuoSyncCore = api;
+  root.SBSyncCore = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

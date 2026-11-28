@@ -1,12 +1,12 @@
 /* =============================================================================
- * DuoTec — Armazenamento local (IndexedDB do navegador).
+ * SBCadastro — Armazenamento local (IndexedDB do navegador).
  * Tudo é gravado na hora no PC; a sincronização com o Drive é feita à parte.
  *   store "produtos": { id, ...campos }
  *   store "meta":     chave → valor  (config, prefs, sync, dispositivo)
  * ========================================================================== */
 (function (root) {
   "use strict";
-  const NOME = "duotec";
+  const NOME = "sbcadastro";
   const VERSAO = 1;
   let dbPromise = null;
 
@@ -21,7 +21,7 @@
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
-      req.onblocked = () => reject(new Error("Feche as outras janelas do DuoTec e recarregue."));
+      req.onblocked = () => reject(new Error("Feche as outras janelas do SBCadastro e recarregue."));
     });
     return dbPromise;
   }
@@ -85,5 +85,5 @@
     return false;
   }
 
-  root.DuoDB = { abrir, todosProdutos, gravarProdutos, apagarProdutos, limparProdutos, lerMeta, gravarMeta, pedirPersistencia };
+  root.SBDB = { abrir, todosProdutos, gravarProdutos, apagarProdutos, limparProdutos, lerMeta, gravarMeta, pedirPersistencia };
 })(globalThis);

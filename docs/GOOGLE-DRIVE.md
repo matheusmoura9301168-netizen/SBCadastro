@@ -1,4 +1,4 @@
-# Ligar o DuoTec ao Google Drive (custo zero)
+# Ligar o SBCadastro ao Google Drive (custo zero)
 
 Tempo: ~15 minutos, uma única vez. Não precisa de cartão de crédito.
 
@@ -13,11 +13,11 @@ Tempo: ~15 minutos, uma única vez. Não precisa de cartão de crédito.
 ## Passo a passo no Google Cloud Console
 
 1. Entre em <https://console.cloud.google.com> com a conta Google da loja.
-2. **Criar projeto**: no topo, clique no seletor de projetos → **Novo projeto** → nome `DuoTec Joalharia` → **Criar**.
+2. **Criar projeto**: no topo, clique no seletor de projetos → **Novo projeto** → nome `SBCadastro` → **Criar**.
    Quando perguntar por faturação, **não ative**: a API do Drive é gratuita.
 3. **Ativar a API do Drive**: menu ☰ → **APIs e serviços** → **Biblioteca** → procure **Google Drive API** → **Ativar**.
 4. **Ecrã de consentimento** (menu ☰ → **Google Auth Platform**, ou "Tela de permissão OAuth"):
-   - **Branding**: nome do app `DuoTec`; e-mail de suporte e e-mail do programador = a conta da loja.
+   - **Branding**: nome do app `SBCadastro`; e-mail de suporte e e-mail do programador = a conta da loja.
      **Não carregue logótipo.** Com logótipo, o Google exige uma verificação demorada.
    - **Público-alvo (Audience)**: **Externo**. Depois clique em **Publicar app** (passar para "Em produção").
      Como o app só pede a permissão `drive.file` (não sensível), o Google **não** exige verificação.
@@ -26,7 +26,7 @@ Tempo: ~15 minutos, uma única vez. Não precisa de cartão de crédito.
      `https://www.googleapis.com/auth/drive.file` ("Ver, editar, criar e excluir apenas os arquivos do Google Drive que você usa com este app") → **Atualizar** → **Guardar**.
 5. **Criar o ID do cliente**: **Clientes (Clients)** → **Criar cliente**:
    - Tipo de aplicação: **Aplicação Web**
-   - Nome: `DuoTec Web`
+   - Nome: `SBCadastro Web`
    - **Origens JavaScript autorizadas** → **Adicionar URI**:
      - o endereço do app, **só a origem**, sem caminho nem barra final.
        Ex.: `https://sbcadastro.pages.dev` ou `https://utilizador.github.io`
@@ -42,7 +42,7 @@ Escolha uma das opções:
 - **Recomendado:** abra `js/config.js`, cole o ID entre as aspas e publique de novo.
   Os 3 PCs passam a usá-lo automaticamente:
   ```js
-  window.DUOTEC_CLIENT_ID = "1234567890-abc...apps.googleusercontent.com";
+  window.SBCADASTRO_CLIENT_ID = "1234567890-abc...apps.googleusercontent.com";
   ```
 - **Ou**, em cada PC: **Configurações → Google Drive → ID do cliente OAuth** → colar.
 
@@ -59,7 +59,7 @@ A partir daí:
 - **Envio:** cerca de 10 s depois de uma alteração, e ao fechar a janela.
 - **Receção:** as alterações dos outros PCs chegam a cada 3 minutos (configurável) e ao voltar à janela.
 - **Ctrl+S** sincroniza na hora.
-- **Backups no Drive:** é feita uma cópia por dia em `DuoTec Joalharia/Backups`, e o app guarda as últimas 30.
+- **Backups no Drive:** é feita uma cópia por dia em `SBCadastro/Backups`, e o app guarda as últimas 30.
 
 ## Limitação da versão gratuita
 
