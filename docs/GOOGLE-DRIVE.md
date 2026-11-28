@@ -54,7 +54,7 @@ Escolha uma das opções:
 A partir daí:
 
 - **Cada alteração é gravada na hora no PC**, mesmo sem internet.
-- **Envio:** cerca de 10 s depois de uma alteração, e ao fechar a janela.
+- **Envio:** cerca de 1 minuto depois da última alteração, e ao fechar ou minimizar a janela.
 - **Receção:** as alterações dos outros PCs chegam a cada 3 minutos (configurável) e ao voltar à janela.
 - **Ctrl+S** sincroniza na hora.
 - **Backups no Drive:** é feita uma cópia por dia em `SBCadastro/Backups`, e o app guarda as últimas 30.

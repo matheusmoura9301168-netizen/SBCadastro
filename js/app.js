@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.9.3";
+  const VERSAO = "2.9.4";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -2477,7 +2477,7 @@
       if (!Drive.temToken()) { if (this.estado !== "erro") this.definirEstado("login"); return; }
       const intervalo = (E.prefs.intervalo || 3) * 60000;
       const devido = agora() - (this.meta.ultima || 0) > intervalo;
-      const enviar = this.meta.sujo && agora() - this.ultimaEdicao > 10000;
+      const enviar = this.meta.sujo && agora() - this.ultimaEdicao > 60000; // envia 1 minuto depois da última alteração
       if (devido || enviar) this.executar(false);
       else this.atualizarPill();
     },

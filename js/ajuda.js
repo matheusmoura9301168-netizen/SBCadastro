@@ -133,7 +133,7 @@
       id: "drive", icone: "nuvem", titulo: "Google Drive, sincronização e backups",
       html: `
         <ul>
-          <li>Cada alteração fica gravada <b>na hora</b> neste aparelho. Com o Drive ligado, é enviada uns segundos depois e as dos outros aparelhos chegam a cada poucos minutos (configurável).</li>
+          <li>Cada alteração fica gravada <b>na hora</b> neste aparelho. Com o Drive ligado, é enviada cerca de 1 minuto depois da última alteração (e ao fechar ou minimizar a janela) e as dos outros aparelhos chegam a cada poucos minutos (configurável).</li>
           <li>${k("Ctrl")} + ${k("S")} ou o botão da nuvem sincroniza na hora. A cor do botão mostra o estado.</li>
           <li>Se dois aparelhos mudarem o mesmo produto, fica a alteração mais recente.</li>
           <li><b>Backups:</b> uma cópia por dia em <i>SBCadastro/Backups</i> no Drive (ficam as últimas 30). Em <b>Configurações</b> também pode <b>Exportar cópia completa (.json)</b> e <b>Restaurar</b>.</li>
