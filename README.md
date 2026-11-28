@@ -11,15 +11,15 @@ que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
   Medido com 10 000 produtos: filtrar e ordenar leva cerca de 2 ms, e a rolagem fica a 60 fps.
 - **Edição estilo Excel.** Barra `fx` com fórmulas (`= 30 + 15`), Enter/Tab/setas, digitar para editar,
   Ctrl+C/Ctrl+V (inclui colar uma coluna vinda do Excel), Ctrl+Z para desfazer.
-- **Fórmula mantida, valores personalizáveis.** Cotação, comissão, lucro, IVA, frete, embalagem e alfândega
+- **Fórmula mantida, valores personalizáveis.** Cotação, equilíbrio, lucro, IVA, frete, embalagem e alfândega
   têm um padrão em Configurações, podem ser alterados por produto e podem ser ajustados em lote.
 - **Visual.** Preto & dourado ou branco & dourado, com painéis de vidro desfocado. O **modo leve** tira desfoque, sombras, degradês e animações em PCs fracos (liga sozinho na 1.ª vez num aparelho com poucos recursos).
 - **Funciona offline.** Os dados ficam no navegador (IndexedDB). O Drive é só para sincronizar e fazer backup.
 - **Funciona no telemóvel.** Até 720 px de largura, o menu passa para o rodapé, os produtos aparecem em cartões (toque para abrir a ficha) e os filtros ficam no botão do funil. No tablet e no PC fica a tabela estilo Excel. No telemóvel: o botão **voltar** fecha a janela/ficha aberta (sem sair do app), os campos de números abrem o teclado numérico, o telefone do revendedor liga com um toque e os efeitos de vidro/animações são desligados para poupar bateria.
-- **Revendedores e maletas.** Cadastro de revendedores (contactos, documento, comissão) e a maleta de cada um.
+- **Revendedores e maletas.** Cadastro de revendedores (contactos, documento, parte do lucro) e a maleta de cada um.
 - **Códigos internos.** Produto novo ou duplicado recebe o próximo código livre (definido em Configurações). Códigos repetidos ficam a vermelho, com aviso, e o filtro **Cód. interno repetido** mostra todos.
 - **Fotos (até 6 por produto).** Na ficha do produto: **Adicionar fotos** (várias de uma vez; no telemóvel abre a câmara), miniaturas para trocar a foto grande e **Usar como principal**. Cada foto é reduzida, vai para `SBCadastro/Fotos` no Drive e só aparece na ficha, para a tabela continuar leve.
-- **Relatório de vendas.** No Painel: vendido, peças, comissões e o que fica para a loja por período; vendas por revendedor, mais vendidos, peças paradas nas maletas e exportação em CSV.
+- **Relatório de vendas.** No Painel: vendido, peças, parte dos revendedores (sobre o lucro) e o que fica para a loja por período; vendas por revendedor, mais vendidos, peças paradas nas maletas e exportação em CSV.
 - **Ajuda dentro do app.** Menu **Ajuda** (Alt+5; no telemóvel, botão Ajuda em Configurações) com todos os passos, atalhos e problemas comuns, com pesquisa.
 - **Login do Google renovado sozinho.** Quando a sessão está a acabar, o clique seguinte no app renova-a (a janela da Google abre e fecha sozinha).
 
@@ -33,7 +33,7 @@ A coluna **Estoque geral** são as peças guardadas na loja. A coluna **Em malet
 | **Devolver** (ou **Devolver tudo**) | As peças saem da maleta e voltam ao estoque geral. |
 | **Conferência** | Estar na maleta não significa estar vendido. Com o revendedor, marque na maleta as peças que ele diz que vendeu (e quantas, se tiver mais de uma) e clique em **Registar como vendidas**. As peças não marcadas continuam na maleta. A venda fica registada com o preço de venda atual. |
 | **Desfazer venda** | Marcou por engano? No aviso que aparece logo a seguir, ou no **Histórico** (botão **Desfazer** ao lado da venda), a peça volta para a maleta e sai do acerto. Só vale para vendas ainda não incluídas num acerto pago. |
-| **Registar acerto pago** | Fecha as vendas em aberto. A receber = vendido − comissão do revendedor. |
+| **Registar acerto pago** | Fecha as vendas em aberto. O acerto é sobre o lucro: lucro = vendido − gastos das peças; o revendedor fica com a % dele do lucro; a receber = gastos + parte da loja. |
 | **Romaneio** | Imprime a lista da maleta com espaço para as assinaturas. |
 
 Todos os movimentos ficam no histórico do revendedor e são sincronizados entre os PCs como os produtos.
@@ -43,7 +43,9 @@ Se um revendedor for excluído, as peças da maleta voltam ao estoque geral.
 
 ```
 Custo (€) = Valor (R$) ÷ Cotação
-Venda (€) = Custo × (1 + Comissão + Lucro + IVA) + Frete + Embalagem + IVA Alfândega
+Venda (€)  = Custo × (1 + Lucro + IVA) + Frete + Embalagem + IVA Alfândega + Equilíbrio
+Gastos (€) = Custo + IVA + Frete + Embalagem + IVA Alfândega
+Lucro (€)  = Venda − Gastos   ← o acerto com o revendedor é sobre este valor
 ```
 
 ## Atalhos

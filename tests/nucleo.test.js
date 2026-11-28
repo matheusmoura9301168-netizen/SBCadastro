@@ -40,13 +40,20 @@ test("parsePercentagem sempre em pontos percentuais", () => {
   assert.equal(C.parsePercentagem("", 0.4), 0.4);
 });
 
-test("calcularPreco reproduz a fórmula do sistema antigo", () => {
-  // linha real do backup: valor 30 R$, com 20%, lucro 50%, iva 85%, frete 0.2174, emb 1.5 → 14.4674 €
-  const p = { valor_real: 30, comissao: 0.2, lucro: 0.5, iva: 0.85,
+test("calcularPreco: custo × (1 + lucro + IVA) + frete + embalagem + alfândega + equilíbrio", () => {
+  // valor 30 R$, lucro 50%, iva 85%, frete 0.2174, emb 1.5 → 5 + 2,5 + 4,25 + 0,2174 + 1,5 = 13,4674 €
+  const p = { valor_real: 30, lucro: 0.5, iva: 0.85,
     custo_transporte: 0.21739130434782608, custo_embalagem: 1.5, iva_alfandega: 0 };
   const r = C.calcularPreco(p, { cotacao: 6 });
   perto(r.custo, 5);
-  perto(r.venda, 14.467391304347826);
+  perto(r.venda, 13.467391304347826);
+  perto(r.gastos, 5 + 4.25 + 0.21739130434782608 + 1.5);   // tudo menos o lucro
+  perto(r.margem, 2.5);
+  // equilíbrio soma ao preço final e conta como margem
+  const r2 = C.calcularPreco(Object.assign({}, p, { equilibrio: 2 }), { cotacao: 6 });
+  perto(r2.venda, 15.467391304347826); perto(r2.margem, 4.5); perto(r2.gastos, r.gastos);
+  // a comissão antiga já não entra no preço
+  perto(C.calcularPreco(Object.assign({}, p, { comissao: 0.4 }), { cotacao: 6 }).venda, r.venda);
 });
 
 test("calcularPreco usa a cotação configurada (bug antigo: era fixa em 6)", () => {
@@ -66,12 +73,12 @@ test("CSV antigo do Python: percentagens em fração são preservadas", { skip: 
   assert.equal(p.lucro, 0.5);
   assert.equal(p.iva, 0.85);
   assert.equal(p.id, ""); // ids antigos descartados
-  perto(C.calcularPreco(p, { cotacao: 6 }).venda, 14.467391304347826);
+  perto(C.calcularPreco(p, { cotacao: 6 }).venda, 13.467391304347826);
 });
 
 test("CSV novo: exportar → importar mantém os valores e o id", () => {
   const orig = C.normalizarProduto({ id: "abc12345xyz", nome: 'Colar "Ouro"; fino', tipo: "Colar",
-    valor_real: 123.45, lucro: 1.25, comissao: 0.4, iva: 0.85, quantidade: 3,
+    valor_real: 123.45, lucro: 1.25, equilibrio: 2.5, iva: 0.85, quantidade: 3,
     observacao: "linha1\nlinha2" });
   const txt = CSV.exportar([orig], C.PADROES);
   const { produtos } = CSV.importar(txt, C.PADROES);
@@ -81,6 +88,7 @@ test("CSV novo: exportar → importar mantém os valores e o id", () => {
   assert.equal(p.nome, orig.nome);
   assert.equal(p.observacao, orig.observacao);
   assert.equal(p.lucro, 1.25);
+  assert.equal(p.equilibrio, 2.5);
   assert.equal(p.valor_real, 123.45);
   assert.equal(p.quantidade, 3);
 });
@@ -92,7 +100,7 @@ test("CSV genérico com vírgula e percentagens digitadas", () => {
   assert.equal(ignoradas, 0);
   assert.equal(produtos[0].valor_real, 45.9);
   assert.equal(produtos[0].lucro, 0.6);
-  assert.equal(produtos[0].comissao, C.PADROES.comissao);
+  assert.equal(produtos[0].equilibrio, C.PADROES.equilibrio);
 });
 
 test("CSV: aspas soltas no meio do campo ficam como texto", () => {
@@ -283,4 +291,30 @@ test("maleta: desfazer venda devolve a peça à maleta e sai do acerto; não des
   const ac = MAL.fecharAcerto(v2.rev, MAL.acerto([v2.mov], v2.rev), ctx(6000));
   assert.equal(MAL.podeDesfazer(v2.mov, [v2.mov, ac], v2.rev), false);
   assert.throws(() => MAL.desfazerVenda(v2.rev, v2.mov, [v2.mov, ac], ctx(7000)), /acerto/);
+});
+
+
+test("acerto sobre o lucro: revendedor fica com a % do lucro, loja recebe gastos + resto", () => {
+  const rev = { id: "r1", nome: "Ana", comissao: 0.5, maleta: { p1: 2, p2: 1 } };
+  // peça de 36,19 € com 25 € de gastos (custo + IVA + frete + embalagem)
+  const v1 = MAL.vender(rev, "p1", { id: "p1", nome: "Brinco" }, 1, 36.19, ctx(100), 25);
+  // peça vendida abaixo dos gastos: lucro negativo → revendedor não recebe nada
+  const v2 = MAL.vender(v1.rev, "p2", { id: "p2", nome: "Anel" }, 1, 8, ctx(200), 10);
+  const a = MAL.acerto([v1.mov, v2.mov], v2.rev);
+  perto(a.vendido, 44.19); perto(a.gastos, 35); perto(a.lucro, 9.19);
+  perto(a.comissao, 5.595);                  // 50% de 11,19 (a venda com prejuízo conta 0)
+  perto(a.aReceber, 44.19 - 5.595);
+  assert.equal(a.semLucro.length, 1);
+  assert.equal(a.semLucro[0].nome, "Anel");
+  assert.equal(v1.mov.gastos, 25);           // gastos guardados na venda
+});
+
+test("acerto: vendas antigas sem gastos guardados usam os gastos atuais do produto", () => {
+  const rev = { id: "r1", nome: "Bruna", comissao: 0.5, maleta: { p1: 1 } };
+  const v = MAL.vender(rev, "p1", { id: "p1", nome: "BR ARCO" }, 1, 9.9, ctx(100));
+  assert.equal(v.mov.gastos, undefined);
+  const a = MAL.acerto([v.mov], v.rev, () => 6.9);
+  perto(a.gastos, 6.9); perto(a.lucro, 3); perto(a.comissao, 1.5); perto(a.aReceber, 8.4);
+  const r = MAL.resumoVendas([v.mov], () => rev, () => 6.9);
+  perto(r.comissao, 1.5); perto(r.lucro, 3);
 });

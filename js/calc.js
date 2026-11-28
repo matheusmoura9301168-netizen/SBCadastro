@@ -1,17 +1,20 @@
 /* =============================================================================
  * SBCadastro — Motor de cálculo (puro, sem DOM). Funciona no navegador e no Node.
  *
- * Fórmula (mantida do sistema original):
+ * Fórmula:
  *   Custo (€)  = Valor (R$) ÷ Cotação
- *   Venda (€)  = Custo × (1 + Comissão + Lucro + IVA) + Frete + Embalagem + IVA Alfândega
- * As percentagens são guardadas como fração (0.5 = 50%).
+ *   Venda (€)  = Custo × (1 + Lucro + IVA) + Frete + Embalagem + IVA Alfândega + Equilíbrio
+ *   Gastos (€) = Custo + IVA + Frete + Embalagem + IVA Alfândega   (o que a loja gastou com a peça)
+ *   Margem (€) = Venda − Gastos  (= lucro + equilíbrio; é sobre ela que se faz o acerto)
+ * As percentagens são guardadas como fração (0.5 = 50%). O equilíbrio é um valor em €
+ * que a loja soma ao preço final (ex.: arredondar 50 € para 52 €).
  * ========================================================================== */
 (function (root) {
   "use strict";
 
   const PADROES = Object.freeze({
     cotacao: 6.0,          // 1 € = 6 R$
-    comissao: 0.40,
+    equilibrio: 0,
     lucro: 0.50,
     iva: 0.85,
     custo_embalagem: 1.50,
@@ -141,14 +144,15 @@
   function calcularPreco(p, cfg) {
     const cotacao = cfg && cfg.cotacao > 0 ? cfg.cotacao : PADROES.cotacao;
     const custo = calcularCusto(p.valor_real, cotacao);
-    const comissao = custo * parseNumero(p.comissao);
     const lucro = custo * parseNumero(p.lucro);
     const iva = custo * parseNumero(p.iva);
     const frete = parseNumero(p.custo_transporte);
     const embalagem = parseNumero(p.custo_embalagem);
     const alfandega = parseNumero(p.iva_alfandega);
-    const venda = Math.max(0, custo + comissao + lucro + iva + frete + embalagem + alfandega);
-    return { cotacao, custo, comissao, lucro, iva, frete, embalagem, alfandega, venda };
+    const equilibrio = parseNumero(p.equilibrio);
+    const venda = Math.max(0, custo + lucro + iva + frete + embalagem + alfandega + equilibrio);
+    const gastos = custo + iva + frete + embalagem + alfandega;
+    return { cotacao, custo, lucro, iva, frete, embalagem, alfandega, equilibrio, venda, gastos, margem: venda - gastos };
   }
 
   const fmtEuro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
@@ -173,7 +177,7 @@
       nome: String(p.nome ?? "").trim() || "Sem nome",
       tipo: String(p.tipo ?? "").trim() || "Outro",
       valor_real: arred(parseNumero(p.valor_real, 0), 4),
-      comissao: parseNumero(p.comissao, d.comissao),
+      equilibrio: arred(parseNumero(p.equilibrio, d.equilibrio), 4),
       lucro: parseNumero(p.lucro, d.lucro),
       iva: parseNumero(p.iva, d.iva),
       custo_transporte: parseNumero(p.custo_transporte, d.custo_transporte),

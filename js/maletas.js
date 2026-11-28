@@ -66,15 +66,20 @@
     };
   }
 
-  /** Maleta → vendido (sai do inventário). `preco` = preço de venda unitário (€). */
-  function vender(rev, produtoId, produto, qtd, preco, ctx) {
+  /**
+   * Maleta → vendido (sai do inventário). `preco` = preço de venda unitário (€).
+   * `gastos` = gastos da loja com 1 peça (€), guardados no momento da venda para o
+   * acerto não mudar se depois a cotação ou o frete mudarem.
+   */
+  function vender(rev, produtoId, produto, qtd, preco, ctx, gastos) {
     qtd = inteiroPositivo(qtd);
     const tem = qtdNaMaleta(rev, produtoId);
     if (qtd > tem) throw new Error(`A maleta só tem ${tem} peça(s) deste produto.`);
     const p = Math.max(0, Number(preco) || 0);
     return {
       rev: comMaleta(rev, produtoId, tem - qtd),
-      mov: movimento(ctx, "venda", rev, produto || { id: produtoId, nome: "Produto excluído" }, qtd, { preco: p, total: p * qtd }),
+      mov: movimento(ctx, "venda", rev, produto || { id: produtoId, nome: "Produto excluído" }, qtd,
+        Object.assign({ preco: p, total: p * qtd }, Number.isFinite(Number(gastos)) && gastos !== null && gastos !== undefined ? { gastos: Math.max(0, Number(gastos)) } : {})),
     };
   }
 
@@ -102,18 +107,41 @@
     return { itens, pecas, valor };
   }
 
+  /** Gastos (€) de uma venda: os guardados na venda ou, nas antigas, os atuais do produto. */
+  function gastosDaVenda(m, gastosDe) {
+    const g = m.gastos !== undefined && m.gastos !== null && Number.isFinite(Number(m.gastos)) ? Number(m.gastos) : (gastosDe ? Number(gastosDe(m.produtoId)) || 0 : 0);
+    return g * (Number(m.qtd) || 0);
+  }
+
+  /**
+   * Conta de uma venda: lucro = vendido − gastos; o revendedor fica com a sua % do
+   * lucro (nunca negativo); a loja recebe o resto. `pct` é fração (0,5 = 50%).
+   */
+  function contaVenda(m, pct, gastosDe) {
+    const vendido = Number(m.total) || 0;
+    const gastos = gastosDaVenda(m, gastosDe);
+    const lucro = vendido - gastos;
+    const parte = Math.max(0, lucro) * Math.max(0, Number(pct) || 0);
+    return { vendido, gastos, lucro, parte, semLucro: lucro <= 0.005 };
+  }
+
   /**
    * Vendas em aberto de um revendedor: as registadas depois do último acerto.
-   * `comissao` do revendedor é fração (0,3 = 30%).
+   * O acerto é feito sobre o LUCRO: a parte do revendedor = % dele × (vendido − gastos);
+   * a loja recebe os gastos + o resto do lucro. `rev.comissao` é a % do lucro (fração).
    */
-  function acerto(movs, rev) {
+  function acerto(movs, rev, gastosDe) {
     const meus = movs.filter((m) => m.revendedorId === rev.id && !m.excluido);
     const ultimo = meus.filter((m) => m.tipo === "acerto").reduce((a, m) => Math.max(a, m.em), 0);
     const vendas = meus.filter((m) => m.tipo === "venda" && m.em > ultimo);
-    const pecas = vendas.reduce((s, m) => s + m.qtd, 0);
-    const vendido = vendas.reduce((s, m) => s + (Number(m.total) || 0), 0);
-    const comissao = vendido * Math.max(0, Number(rev.comissao) || 0);
-    return { desde: ultimo, vendas, pecas, vendido, comissao, aReceber: vendido - comissao };
+    let pecas = 0, vendido = 0, gastos = 0, lucro = 0, comissao = 0;
+    const semLucro = [];
+    for (const m of vendas) {
+      const c = contaVenda(m, rev.comissao, gastosDe);
+      pecas += Number(m.qtd) || 0; vendido += c.vendido; gastos += c.gastos; lucro += c.lucro; comissao += c.parte;
+      if (c.semLucro) semLucro.push(m);
+    }
+    return { desde: ultimo, vendas, pecas, vendido, gastos, lucro, comissao, aReceber: vendido - comissao, semLucro };
   }
 
   /** Data do último acerto pago deste revendedor (0 se nunca houve). */
@@ -140,7 +168,7 @@
   }
 
   function fecharAcerto(rev, a, ctx) {
-    return movimento(ctx, "acerto", rev, null, a.pecas, { total: a.vendido, comissao: a.comissao, aReceber: a.aReceber });
+    return movimento(ctx, "acerto", rev, null, a.pecas, { total: a.vendido, gastos: a.gastos, lucro: a.lucro, comissao: a.comissao, aReceber: a.aReceber });
   }
 
   /* ---------------- relatórios ---------------- */
@@ -151,25 +179,26 @@
   }
 
   /**
-   * Resumo das vendas: total, peças, comissão (pela comissão atual de cada revendedor),
-   * por revendedor e por produto (ordenados do maior para o menor).
+   * Resumo das vendas: total, peças, gastos, lucro, parte dos revendedores (% atual de
+   * cada um sobre o lucro), por revendedor e por produto (do maior para o menor).
    */
-  function resumoVendas(vendas, revPorId) {
+  function resumoVendas(vendas, revPorId, gastosDe) {
     const porRev = new Map(), porProd = new Map();
-    let total = 0, pecas = 0, comissao = 0;
+    let total = 0, pecas = 0, comissao = 0, gastos = 0, lucro = 0, semLucro = 0;
     for (const m of vendas) {
-      const v = Number(m.total) || 0, q = Number(m.qtd) || 0;
+      const q = Number(m.qtd) || 0;
       const r = revPorId(m.revendedorId);
-      const c = v * Math.max(0, Number(r && r.comissao) || 0);
-      total += v; pecas += q; comissao += c;
-      const a = porRev.get(m.revendedorId) || { revendedorId: m.revendedorId, nome: r ? r.nome : "Revendedor excluído", total: 0, pecas: 0, comissao: 0 };
-      a.total += v; a.pecas += q; a.comissao += c; porRev.set(m.revendedorId, a);
+      const c = contaVenda(m, r && r.comissao, gastosDe);
+      total += c.vendido; pecas += q; comissao += c.parte; gastos += c.gastos; lucro += c.lucro;
+      if (c.semLucro) semLucro += q;
+      const a = porRev.get(m.revendedorId) || { revendedorId: m.revendedorId, nome: r ? r.nome : "Revendedor excluído", total: 0, pecas: 0, comissao: 0, lucro: 0 };
+      a.total += c.vendido; a.pecas += q; a.comissao += c.parte; a.lucro += c.lucro; porRev.set(m.revendedorId, a);
       const chave = m.produtoId || m.nome;
       const b = porProd.get(chave) || { produtoId: m.produtoId, nome: m.nome, codigo: m.codigo || "", total: 0, pecas: 0 };
-      b.total += v; b.pecas += q; porProd.set(chave, b);
+      b.total += c.vendido; b.pecas += q; porProd.set(chave, b);
     }
     return {
-      total, pecas, comissao, aReceber: total - comissao, n: vendas.length,
+      total, pecas, gastos, lucro, comissao, aReceber: total - comissao, semLucro, n: vendas.length,
       porRevendedor: [...porRev.values()].sort((x, y) => y.total - x.total),
       porProduto: [...porProd.values()].sort((x, y) => y.pecas - x.pecas || y.total - x.total),
     };
@@ -219,7 +248,7 @@
     return out;
   }
 
-  const api = { TIPOS, qtdNaMaleta, enviar, devolver, vender, emMaletas, totaisMaleta, acerto, fecharAcerto, ultimoAcerto, podeDesfazer, desfazerVenda,
+  const api = { TIPOS, qtdNaMaleta, enviar, devolver, vender, emMaletas, totaisMaleta, acerto, contaVenda, fecharAcerto, ultimoAcerto, podeDesfazer, desfazerVenda,
     vendasNoPeriodo, resumoVendas, pecasNasMaletas };
   root.SBMaleta = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

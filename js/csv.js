@@ -57,7 +57,7 @@
     nome: ["nome", "produto", "descricao", "nome_do_produto"],
     tipo: ["tipo", "categoria"],
     valor_real: ["valor_real", "real", "valor_r", "valor_ref", "valor"],
-    comissao: ["comissao", "comissao_pct", "comissao_%"],
+    equilibrio: ["equilibrio", "equilibrio_eur", "ajuste", "ajuste_eur"],
     lucro: ["lucro", "lucro_pct", "lucro_%", "margem"],
     iva: ["iva", "iva_pct", "iva_%"],
     custo_transporte: ["custo_transporte", "transporte", "frete", "frete_eur"],
@@ -66,7 +66,7 @@
     quantidade: ["quantidade", "qtd", "stock", "estoque"],
     observacao: ["observacao", "observacoes", "obs"],
   };
-  const PCT = ["comissao", "lucro", "iva"];
+  const PCT = ["lucro", "iva"];
 
   /**
    * Converte o texto CSV em produtos normalizados (sem id novo).
@@ -125,14 +125,14 @@
   function exportar(produtos, cfg) {
     const d = ";";
     const cab = ["id", "codigo", "codigo_fabri", "codigo_red", "nome", "tipo", "valor_real",
-      "comissao_pct", "lucro_pct", "iva_pct", "frete_eur", "embalagem_eur", "alfandega_eur",
+      "equilibrio_eur", "lucro_pct", "iva_pct", "frete_eur", "embalagem_eur", "alfandega_eur",
       "quantidade", "custo_eur", "venda_eur", "observacao"];
     const out = [cab.join(d)];
     for (const p of produtos) {
       const c = C.calcularPreco(p, cfg);
       out.push([
         p.id, p.codigo, p.codigo_fabri, p.codigo_red, p.nome, p.tipo, num(p.valor_real),
-        num(p.comissao * 100, 4), num(p.lucro * 100, 4), num(p.iva * 100, 4),
+        num(p.equilibrio, 4), num(p.lucro * 100, 4), num(p.iva * 100, 4),
         num(p.custo_transporte, 4), num(p.custo_embalagem), num(p.iva_alfandega),
         p.quantidade, num(c.custo), num(c.venda), p.observacao,
       ].map((x) => celula(x, d)).join(d));

@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.7.0";
+  const VERSAO = "2.8.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -125,6 +125,10 @@
 
   const revVivos = () => [...E.revendedores.values()].filter((r) => !r.excluido);
   const precoDe = (id) => (E.calc.get(id) || {}).venda || 0;
+  /** Gastos da loja com 1 peça (custo + IVA + frete + embalagem + alfândega). */
+  const gastosDe = (id) => (E.calc.get(id) || {}).gastos || 0;
+  /** Produto sem lucro: o preço de venda não passa dos gastos. */
+  const semLucro = (p) => { const c = E.calc.get(p.id); return !!c && c.margem <= 0.005; };
   function recalcularMaletas() { E.emMaletas = M.emMaletas(E.revendedores.values()); }
   /** "Ana: 2 · Bia: 1" — quem tem este produto na maleta. */
   function quemTem(produtoId) {
@@ -312,17 +316,18 @@
     { chave: "codigo_red", titulo: "Código RED", larg: 110, alin: "c", editavel: true, tipo: "texto" },
     { chave: "nome", titulo: "Nome do produto", larg: 270, alin: "", editavel: true, tipo: "texto", fixa: true },
     { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
-    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + comissão + lucro + IVA) + frete + embalagem + alfândega" },
+    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + lucro + IVA) + frete + embalagem + alfândega + equilíbrio" },
+    { chave: "equilibrio", titulo: "Equilíbrio (€)", larg: 116, alin: "d", editavel: true, tipo: "euro", dica: "Valor em € somado ao preço final, fora o lucro (ex.: 50 € → 52 €)" },
     { chave: "tipo", titulo: "Categoria", larg: 132, alin: "c", editavel: true, tipo: "opcao", opcoes: () => E.config.categorias },
     { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
     { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
-    { chave: "comissao", titulo: "Comissão", larg: 98, alin: "c", editavel: true, tipo: "pct" },
     { chave: "lucro", titulo: "Lucro", larg: 86, alin: "c", editavel: true, tipo: "pct" },
     { chave: "iva", titulo: "IVA", larg: 80, alin: "c", editavel: true, tipo: "pct" },
     { chave: "custo_transporte", titulo: "Frete (€)", larg: 98, alin: "d", editavel: true, tipo: "euro" },
     { chave: "custo_embalagem", titulo: "Emb. (€)", larg: 92, alin: "d", editavel: true, tipo: "euro" },
     { chave: "iva_alfandega", titulo: "Alfândega (€)", larg: 118, alin: "d", editavel: true, tipo: "euro", oculta: true },
     { chave: "maletas", titulo: "Em maletas", larg: 104, alin: "c", editavel: false, calc: true, dica: "Peças nas maletas dos revendedores" },
+    { chave: "margem", titulo: "Lucro (€)", larg: 104, alin: "d", editavel: false, calc: true, oculta: true, dica: "Preço de venda − gastos (é sobre este valor que se faz o acerto com o revendedor)" },
     { chave: "total", titulo: "Total (€)", larg: 116, alin: "d", editavel: false, calc: true, oculta: true, dica: "Preço de venda × estoque" },
     { chave: "observacao", titulo: "Observações", larg: 240, alin: "", editavel: true, tipo: "texto" },
   ];
@@ -334,6 +339,7 @@
     if (!c) return 0;
     if (chave === "custo") return c.custo;
     if (chave === "venda") return c.venda;
+    if (chave === "margem") return c.margem;
     if (chave === "total") return c.venda * (p.quantidade || 0);
     if (chave === "maletas") return E.emMaletas.get(p.id) || 0;
     return 0;
@@ -344,7 +350,13 @@
     switch (col.chave) {
       case "_n": return { html: `<span>${i + 1}</span>${ABRIR_HTML}`, classe: "num-linha" };
       case "custo": return { texto: C.formatarEuro(valorCalc(p, "custo")), classe: "calc" };
-      case "venda": return { texto: C.formatarEuro(valorCalc(p, "venda")), classe: "venda" };
+      case "venda": {
+        const c = E.calc.get(p.id);
+        return c && c.margem <= 0.005
+          ? { texto: C.formatarEuro(c.venda), classe: "venda sem-lucro", dica: `Sem lucro: o preço de venda (${C.formatarEuro(c.venda)}) não passa dos gastos (${C.formatarEuro(c.gastos)}). Aumente o lucro ou o equilíbrio.` }
+          : { texto: C.formatarEuro(valorCalc(p, "venda")), classe: "venda" };
+      }
+      case "margem": { const v = valorCalc(p, "margem"); return { texto: C.formatarEuro(v), classe: v <= 0.005 ? "calc sem-lucro" : "calc" }; }
       case "total": return { texto: C.formatarEuro(valorCalc(p, "total")), classe: "calc" };
       case "quantidade": return { texto: fmtInt.format(p.quantidade), classe: "estoque" };
       case "codigo": if (p.codigo && codigoRepetido(p)) return { texto: p.codigo, classe: "dup", dica: "Código repetido: " + mesmoCodigo(p).map((o) => o.nome).join(" · ") }; break;
@@ -437,6 +449,12 @@
       $("#btn-desfazer").title = `Desfazer: ${descricao} (Ctrl+Z)`;
     }
     contarCodigos();
+    if (descricao && descricao !== "importar CSV") {
+      const CAMPOS_PRECO = ["valor_real", "lucro", "iva", "custo_transporte", "custo_embalagem", "iva_alfandega", "equilibrio"];
+      const perdeu = novos.filter((p) => !p.excluido && semLucro(p) && (!antes.get(p.id) || CAMPOS_PRECO.some((k) => antes.get(p.id)[k] !== p[k])));
+      if (perdeu.length === 1) toast(`Atenção: “${perdeu[0].nome}” fica sem lucro (preço ${C.formatarEuro(E.calc.get(perdeu[0].id).venda)} ≤ gastos ${C.formatarEuro(E.calc.get(perdeu[0].id).gastos)}).`, "erro");
+      else if (perdeu.length > 1) toast(`Atenção: ${perdeu.length} produtos ficam sem lucro (preço de venda ≤ gastos). O filtro “Sem lucro” mostra-os.`, "erro");
+    }
     if (descricao !== "importar CSV") {
       const rep = novos.filter((p) => !p.excluido && p.codigo && (!antes.get(p.id) || antes.get(p.id).codigo !== p.codigo) && codigoRepetido(p));
       if (rep.length === 1) toast(`Atenção: o código ${rep[0].codigo} também está em “${mesmoCodigo(rep[0])[0].nome}”. Próximo livre: ${proximoCodigo()}.`, "erro");
@@ -495,6 +513,7 @@
       if (F.estoque === "com" && !(p.quantidade > 0)) continue;
       if (F.estoque === "sem" && p.quantidade > 0) continue;
       if (F.estoque === "dup" && !(p.codigo && codigoRepetido(p))) continue;
+      if (F.estoque === "semlucro" && !semLucro(p)) continue;
       if (termos.length) {
         const s = E.busca.get(p.id);
         if (!termos.every((t) => s.includes(t))) continue;
@@ -596,7 +615,7 @@
       formatar: formatarCelula,
       valorEdicao,
       valorCopia,
-      classeLinha: (p) => (p.quantidade > 0 ? "" : " esg"),
+      classeLinha: (p) => (p.quantidade > 0 ? "" : " esg") + (semLucro(p) ? " sem-lucro" : ""),
       onEditar: (id, chave, valor) => editarCelula(id, chave, valor),
       onAtivar: () => { atualizarFx(); if (grade) atualizarTotais(); },
       onAbrir: (id) => abrirGaveta(id),
@@ -650,7 +669,7 @@
         const p = lista[i], c = E.calc.get(p.id) || { venda: 0 };
         const mal = E.emMaletas.get(p.id) || 0;
         const cod = p.codigo || p.codigo_fabri || "";
-        html += `<div class="lm-card${p.quantidade > 0 ? "" : " esg"}" data-id="${esc(p.id)}" style="transform:translateY(${i * h}px)">
+        html += `<div class="lm-card${p.quantidade > 0 ? "" : " esg"}${c.margem <= 0.005 ? " sem-lucro" : ""}" data-id="${esc(p.id)}" style="transform:translateY(${i * h}px)">
           <div class="lm-info"><b>${esc(p.nome)}</b><small>${cod ? esc(cod) + " · " : ""}${esc(p.tipo)}</small></div>
           <div class="lm-num"><b>${esc(C.formatarEuro(c.venda))}</b><small>${p.quantidade > 0 ? `${fmtInt.format(p.quantidade)} em estoque` : "esgotado"}${mal ? ` · <em>${fmtInt.format(mal)} maleta</em>` : ""}</small></div></div>`;
       }
@@ -702,7 +721,8 @@
       const c = E.calc.get(p.id);
       const n2 = (x) => numEdicao(x, 2);
       if (col.chave === "custo") inp.value = `= ${n2(p.valor_real)} ÷ ${n2(c.cotacao)}   →   ${C.formatarEuro(c.custo)}`;
-      else if (col.chave === "venda") inp.value = `= ${n2(c.custo)} × (1 + ${n2(p.comissao)} + ${n2(p.lucro)} + ${n2(p.iva)}) + ${n2(p.custo_transporte)} + ${n2(p.custo_embalagem)} + ${n2(p.iva_alfandega)}   →   ${C.formatarEuro(c.venda)}`;
+      else if (col.chave === "venda") inp.value = `= ${n2(c.custo)} × (1 + ${n2(p.lucro)} + ${n2(p.iva)}) + ${n2(p.custo_transporte)} + ${n2(p.custo_embalagem)} + ${n2(p.iva_alfandega)} + ${n2(p.equilibrio || 0)}   →   ${C.formatarEuro(c.venda)}`;
+      else if (col.chave === "margem") inp.value = `= ${n2(c.venda)} − gastos ${n2(c.gastos)}   →   ${C.formatarEuro(c.margem)}`;
       else if (col.chave === "maletas") inp.value = quemTem(p.id) || "Nenhuma peça em maletas";
       else inp.value = `= ${n2(c.venda)} × ${p.quantidade}   →   ${C.formatarEuro(c.venda * p.quantidade)}`;
       return;
@@ -739,7 +759,7 @@
     const c = E.config;
     return C.normalizarProduto(Object.assign({
       id: novoId(), nome: "Novo produto", tipo: c.categorias[0] || "Outro", valor_real: 0, quantidade: 1,
-      comissao: c.comissao, lucro: c.lucro, iva: c.iva, custo_transporte: c.custo_transporte,
+      equilibrio: c.equilibrio || 0, lucro: c.lucro, iva: c.iva, custo_transporte: c.custo_transporte,
       custo_embalagem: c.custo_embalagem, iva_alfandega: c.iva_alfandega, criadoEm: agora(),
     }, extra || {}), c);
   }
@@ -790,7 +810,7 @@
   const ACOES_LOTE = [
     { id: "definir_lucro", rot: "Definir lucro (%)", campo: "lucro", tipo: "pct" },
     { id: "somar_lucro", rot: "Somar ao lucro (pontos %)", campo: "lucro", tipo: "pct", somar: true },
-    { id: "definir_comissao", rot: "Definir comissão (%)", campo: "comissao", tipo: "pct" },
+    { id: "definir_equilibrio", rot: "Definir equilíbrio (€)", campo: "equilibrio", tipo: "num" },
     { id: "definir_iva", rot: "Definir IVA (%)", campo: "iva", tipo: "pct" },
     { id: "reajustar_valor", rot: "Reajustar valor R$ (± %)", campo: "valor_real", tipo: "fator" },
     { id: "definir_valor", rot: "Definir valor (R$)", campo: "valor_real", tipo: "num" },
@@ -1244,7 +1264,7 @@
       return;
     }
     const t = M.totaisMaleta(r, precoDe);
-    const a = M.acerto([...E.movimentos.values()], r);
+    const a = M.acerto([...E.movimentos.values()], r, gastosDe);
     const itens = itensMaleta(r);
     const hist = movsDe(r.id).slice(0, 40);
     const todosMovs = [...E.movimentos.values()];
@@ -1259,7 +1279,7 @@
         <div class="rev-cab-topo">
           <span class="avatar grande">${esc(iniciais(r.nome))}</span>
           <div class="rev-cab-txt"><h2>${esc(r.nome)}</h2>
-            <p>${contato.join(" · ") || "Sem contactos"} · comissão ${esc(C.formatarPct(r.comissao || 0))}</p>
+            <p>${contato.join(" · ") || "Sem contactos"} · fica com ${esc(C.formatarPct(r.comissao || 0))} do lucro</p>
             ${r.observacao ? `<p class="obs">${esc(r.observacao)}</p>` : ""}</div>
           <div class="linha-acoes">
             <button class="btn pequeno" data-r="editar">${ico("editar")}<span>Editar</span></button>
@@ -1271,7 +1291,7 @@
           ${kpi("Peças na maleta", fmtInt.format(t.pecas), `${fmtInt.format(t.itens)} produto(s)`)}
           ${kpi("Valor da maleta", eur(t.valor), "preço de venda atual", "ouro")}
           ${kpi("Vendas em aberto", eur(a.vendido), `${fmtInt.format(a.pecas)} peça(s)`)}
-          ${kpi("A receber", eur(a.aReceber), `comissão ${eur(a.comissao)}`)}
+          ${kpi("A receber", eur(a.aReceber), `revendedor fica com ${eur(a.comissao)}`)}
         </div>
       </div>
 
@@ -1312,8 +1332,11 @@
         <div class="cartao vidro"><h3>Acerto <small>vendas em aberto${a.desde ? " desde " + esc(dataHora(a.desde)) : ""}</small></h3>
           ${a.vendas.length ? `<div class="acerto">
               <div><small>Vendido</small><b>${eur(a.vendido)}</b><span>${fmtInt.format(a.pecas)} peça(s)</span></div>
-              <div><small>Comissão (${esc(C.formatarPct(r.comissao || 0))})</small><b>${eur(a.comissao)}</b></div>
-              <div class="ouro"><small>A receber</small><b>${eur(a.aReceber)}</b></div></div>
+              <div><small>Gastos das peças</small><b>${eur(a.gastos)}</b><span>custo, IVA, frete…</span></div>
+              <div><small>Lucro</small><b class="${a.lucro <= 0.005 ? "neg" : ""}">${eur(a.lucro)}</b><span>vendido − gastos</span></div>
+              <div><small>Revendedor (${esc(C.formatarPct(r.comissao || 0))} do lucro)</small><b>${eur(a.comissao)}</b><span>fica com ele</span></div>
+              <div class="ouro"><small>A receber</small><b>${eur(a.aReceber)}</b><span>gastos + parte da loja</span></div></div>
+            ${a.semLucro.length ? `<div class="aviso">${ico("alerta")}<span><b>${a.semLucro.length === 1 ? "1 venda" : a.semLucro.length + " vendas"} sem lucro</b> (${a.semLucro.map((m) => esc(m.nome)).join(", ")}): o preço não passou dos gastos, por isso o revendedor não recebe nada por ${a.semLucro.length === 1 ? "ela" : "elas"}.</span></div>` : ""}
             <div class="linha-acoes"><button class="btn ouro pequeno" data-r="acerto">${ico("check")}<span>Registar acerto pago</span></button></div>`
           : `<p class="nada">Nenhuma venda em aberto. Na conferência, marque na maleta as peças que o revendedor vendeu.</p>`}
         </div>
@@ -1429,11 +1452,14 @@
     const venda = tipo === "venda";
     const pecas = lista.reduce((s, x) => s + x.n, 0);
     const valor = lista.reduce((s, x) => { const p = E.produtos.get(x.id); return s + (p && !p.excluido ? C.arred(precoDe(x.id), 2) * x.n : 0); }, 0);
-    const linhas = lista.map((x) => { const p = E.produtos.get(x.id); return `<li>${x.n}× ${esc(p ? p.nome : "Produto removido")}</li>`; }).join("");
+    const linhas = lista.map((x) => { const p = E.produtos.get(x.id); return `<li>${x.n}× ${esc(p ? p.nome : "Produto removido")}${venda && p && !p.excluido && semLucro(p) ? ` <span class="neg">— sem lucro</span>` : ""}</li>`; }).join("");
+    const nSem = venda ? lista.filter((x) => { const p = E.produtos.get(x.id); return p && !p.excluido && semLucro(p); }).length : 0;
     const ok = await confirmar({
       titulo: venda ? "Registar vendas" : "Devolver ao estoque geral", icone: venda ? "check" : "desfazer", botao: venda ? "Registar vendas" : "Devolver",
       texto: venda
-        ? `Registar <b>${fmtInt.format(pecas)} peça(s)</b> como vendidas por <b>${esc(r.nome)}</b>, no total de <b>${esc(C.formatarEuro(valor))}</b>?<ul class="conf-lista">${linhas}</ul>As restantes continuam na maleta.`
+        ? `Registar <b>${fmtInt.format(pecas)} peça(s)</b> como vendidas por <b>${esc(r.nome)}</b>, no total de <b>${esc(C.formatarEuro(valor))}</b>?<ul class="conf-lista">${linhas}</ul>`
+          + (nSem ? `<div class="aviso">${ico("alerta")}<span>${nSem === 1 ? "1 produto não dá" : nSem + " produtos não dão"} lucro: o revendedor não recebe nada por ${nSem === 1 ? "ele" : "eles"}.</span></div><br>` : "")
+          + `As restantes continuam na maleta.`
         : `Devolver <b>${fmtInt.format(pecas)} peça(s)</b> da maleta de <b>${esc(r.nome)}</b> ao estoque geral?<ul class="conf-lista">${linhas}</ul>`,
     });
     if (!ok) return;
@@ -1442,7 +1468,7 @@
     try {
       for (const { id, n } of lista) {
         const p = E.produtos.get(id);
-        const o = venda ? M.vender(rev, id, p, n, p && !p.excluido ? C.arred(precoDe(id), 2) : 0, ctxMov()) : M.devolver(rev, id, p, n, ctxMov());
+        const o = venda ? M.vender(rev, id, p, n, p && !p.excluido ? C.arred(precoDe(id), 2) : 0, ctxMov(), p && !p.excluido ? C.arred(gastosDe(id), 4) : undefined) : M.devolver(rev, id, p, n, ctxMov());
         rev = o.rev; ops.push(o);
       }
     } catch (err) { return toast(err.message, "erro"); }
@@ -1463,10 +1489,10 @@
           <label class="f"><span>E-mail</span><input class="campo" id="rv-email" value="${v("email")}" type="email" autocomplete="off"></label>
           <label class="f"><span>Cidade / zona</span><input class="campo" id="rv-cidade" value="${v("cidade")}" autocomplete="off"></label>
           <label class="f"><span>Documento (NIF / CPF)</span><input class="campo" id="rv-documento" value="${v("documento")}" autocomplete="off"></label>
-          <label class="f"><span>Comissão do revendedor</span><span class="sufixo"><input class="campo" id="rv-comissao" inputmode="decimal" value="${esc(numEdicao((r ? r.comissao || 0 : 0) * 100))}" placeholder="ex.: 30"><em>%</em></span></label>
+          <label class="f"><span>Parte do revendedor (% do lucro)</span><span class="sufixo"><input class="campo" id="rv-comissao" inputmode="decimal" value="${esc(numEdicao((r ? r.comissao || 0 : 0) * 100))}" placeholder="ex.: 30"><em>%</em></span></label>
           <label class="f largo"><span>Observações</span><textarea class="campo" id="rv-obs" rows="2">${v("observacao")}</textarea></label>
         </div>
-        <p class="ajuda">A comissão é usada no acerto: a receber = vendido − comissão.</p>`,
+        <p class="ajuda">O acerto é sobre o lucro: lucro = vendido − gastos das peças; o revendedor fica com esta % do lucro e a loja recebe os gastos + o resto. Ex.: 50 = meio a meio do lucro.</p>`,
       botoes: [
         { texto: "Cancelar", classe: "fantasma" },
         {
@@ -1475,7 +1501,7 @@
             if (!nome) throw new Error("Escreva o nome do revendedor.");
             const txtCom = $("#rv-comissao", el).value.trim();
             const com = txtCom ? C.parsePercentagem(txtCom, NaN) : 0;
-            if (!Number.isFinite(com) || com < 0 || com > 1) throw new Error("Comissão inválida (use de 0 a 100%).");
+            if (!Number.isFinite(com) || com < 0 || com > 1) throw new Error("Parte do revendedor inválida (use de 0 a 100%).");
             const campo = (k) => $("#rv-" + k, el).value.trim();
             const novo = Object.assign({ id: novoId(), maleta: {}, criadoEm: agora() }, r || {}, {
               nome, telefone: campo("telefone"), email: campo("email"), cidade: campo("cidade"),
@@ -1552,7 +1578,7 @@
             if (venda) {
               const pu = lerPreco(el);
               if (!Number.isFinite(pu) || pu < 0) throw new Error("Preço inválido.");
-              o = M.vender(atual, pid, E.produtos.get(pid), q, C.arred(pu, 2), ctxMov());
+              o = M.vender(atual, pid, E.produtos.get(pid), q, C.arred(pu, 2), ctxMov(), E.calc.has(pid) ? C.arred(gastosDe(pid), 4) : undefined);
             } else o = M.devolver(atual, pid, E.produtos.get(pid), q, ctxMov());
             await registrarMaleta(o.rev, [o]);
             toast(venda ? `Venda registada: ${o.mov.qtd}× ${nome}` : `${o.mov.qtd} peça(s) devolvida(s) ao estoque geral`, "ok");
@@ -1653,13 +1679,14 @@
   }
 
   async function registrarAcerto(r) {
-    const a = M.acerto([...E.movimentos.values()], r);
+    const a = M.acerto([...E.movimentos.values()], r, gastosDe);
     if (!a.vendas.length) return;
     const eur = (x) => esc(C.formatarEuro(x));
     const ok = await confirmar({
       titulo: "Registar acerto", botao: "Confirmar acerto", icone: "check",
       texto: `Confirmar o acerto de <b>${esc(r.nome)}</b>: ${fmtInt.format(a.pecas)} peça(s) vendidas, total ${eur(a.vendido)},
-        comissão ${eur(a.comissao)}, <b>a receber ${eur(a.aReceber)}</b>?`,
+        gastos ${eur(a.gastos)}, lucro ${eur(a.lucro)}, revendedor fica com ${eur(a.comissao)} (${esc(C.formatarPct(r.comissao || 0))} do lucro), <b>a receber ${eur(a.aReceber)}</b>?`
+        + (a.semLucro.length ? `<div class="aviso" style="margin-top:10px">${ico("alerta")}<span>${a.semLucro.length} venda(s) sem lucro neste acerto.</span></div>` : ""),
     });
     if (!ok) return;
     await gravarColecao("movimentos", [M.fecharAcerto(r, a, ctxMov())]);
@@ -1696,8 +1723,8 @@
   /* ========================================================================
    * GAVETA (detalhes do produto)
    * ===================================================================== */
-  const CORES_COMP = { custo: "#8b8475", comissao: "#6f8fb8", lucro: "var(--ouro)", iva: "#b77b5a", frete: "#5f9f80", embalagem: "#9b80b5", alfandega: "#9a9a9a" };
-  const ROT_COMP = { custo: "Custo", comissao: "Comissão", lucro: "Lucro", iva: "IVA", frete: "Frete", embalagem: "Embalagem", alfandega: "Alfândega" };
+  const CORES_COMP = { custo: "#8b8475", equilibrio: "#6f8fb8", lucro: "var(--ouro)", iva: "#b77b5a", frete: "#5f9f80", embalagem: "#9b80b5", alfandega: "#9a9a9a" };
+  const ROT_COMP = { custo: "Custo", equilibrio: "Equilíbrio", lucro: "Lucro", iva: "IVA", frete: "Frete", embalagem: "Embalagem", alfandega: "Alfândega" };
 
   function abrirGaveta(id) {
     E.gavetaId = id; desenharGaveta();
@@ -1712,10 +1739,12 @@
   }
 
   function htmlComposicao(c) {
-    const partes = ["custo", "comissao", "lucro", "iva", "frete", "embalagem", "alfandega"];
+    const partes = ["custo", "lucro", "equilibrio", "iva", "frete", "embalagem", "alfandega"];
     const total = c.venda || 1;
     return `<div class="barra-comp">${partes.filter((k) => c[k] > 0).map((k) => `<i style="flex:${c[k] / total};background:${CORES_COMP[k]}" title="${ROT_COMP[k]}"></i>`).join("")}</div>
-      <div class="legenda">${partes.map((k) => `<div><span class="ponto" style="background:${CORES_COMP[k]}"></span>${ROT_COMP[k]}<b>${esc(C.formatarEuro(c[k]))}</b></div>`).join("")}</div>`;
+      <div class="legenda">${partes.map((k) => `<div><span class="ponto" style="background:${CORES_COMP[k]}"></span>${ROT_COMP[k]}<b>${esc(C.formatarEuro(c[k]))}</b></div>`).join("")}</div>
+      <div class="gastos-linha"><span>Gastos da loja <b>${esc(C.formatarEuro(c.gastos))}</b></span><span>Lucro para o acerto <b class="${c.margem <= 0.005 ? "neg" : ""}">${esc(C.formatarEuro(c.margem))}</b></span></div>
+      ${c.margem <= 0.005 ? `<div class="aviso">${ico("alerta")}<span><b>Sem lucro:</b> o preço de venda não passa dos gastos. Aumente o lucro ou o equilíbrio, senão o revendedor não ganha nada com esta peça.</span></div>` : ""}`;
   }
 
   function desenharGaveta() {
@@ -1748,7 +1777,7 @@
         <div class="form">
           ${campo("valor_real", "Valor de compra", "R$")}${campo("quantidade", "Estoque geral", "pçs")}
           ${E.emMaletas.get(p.id) ? `<div class="f largo"><span>Em maletas (${fmtInt.format(E.emMaletas.get(p.id))} pçs)</span><div class="nota-maleta">${esc(quemTem(p.id))}</div></div>` : ""}
-          ${campo("comissao", "Comissão", "%")}${campo("lucro", "Lucro", "%")}
+          ${campo("lucro", "Lucro", "%")}${campo("equilibrio", "Equilíbrio", "€")}
           ${campo("iva", "IVA", "%")}${campo("custo_transporte", "Frete", "€")}
           ${campo("custo_embalagem", "Embalagem", "€")}${campo("iva_alfandega", "IVA alfândega", "€")}
         </div>
@@ -1957,11 +1986,11 @@
    * ===================================================================== */
   function desenharPainel() {
     const lista = vivos();
-    let pecas = 0, valor = 0, custo = 0, lucro = 0, esg = 0, somaLucro = 0;
+    let pecas = 0, valor = 0, custo = 0, lucro = 0, esg = 0, somaLucro = 0, semL = 0;
     const porCat = new Map();
     for (const p of lista) {
       const c = E.calc.get(p.id), q = Math.max(0, p.quantidade || 0);
-      pecas += q; valor += c.venda * q; custo += c.custo * q; lucro += c.lucro * q; somaLucro += p.lucro;
+      pecas += q; valor += c.venda * q; custo += c.custo * q; lucro += c.margem * q; somaLucro += p.lucro; if (c.margem <= 0.005) semL++;
       if (!(p.quantidade > 0)) esg++;
       const k = porCat.get(p.tipo) || { n: 0, valor: 0, pecas: 0 };
       k.n++; k.valor += c.venda * q; k.pecas += q; porCat.set(p.tipo, k);
@@ -1981,6 +2010,7 @@
         ${kpi("Valor de venda do estoque", esc(C.formatarEuro(valor)), `custo ${esc(C.formatarEuro(custo))}`, "painel", "ouro")}
         ${kpi("Lucro potencial", esc(C.formatarEuro(lucro)), `margem média ${esc(C.formatarPct(lista.length ? somaLucro / lista.length : 0))}`, "calc")}
         <div class="kpi vidro clicavel" id="kpi-esg">${ico("alerta")}<small>Esgotados</small><b>${fmtInt.format(esg)}</b><span>clique para ver a lista</span></div>
+        ${semL ? `<div class="kpi vidro clicavel kpi-alerta" id="kpi-semlucro">${ico("alerta")}<small>Sem lucro</small><b>${fmtInt.format(semL)}</b><span>preço de venda ≤ gastos · clique para ver</span></div>` : ""}
       </div>
       <div class="painel-grade">
         <div class="cartao vidro"><h3>Estoque por categoria <small>valor de venda</small></h3>
@@ -1995,6 +2025,7 @@
     ligarVendas();
     $("#kpi-mal").onclick = () => irPara("revendedores");
     $$("[data-abrir-rev]").forEach((d) => d.onclick = () => { E.revSel = d.dataset.abrirRev; irPara("revendedores"); });
+    if ($("#kpi-semlucro")) $("#kpi-semlucro").onclick = () => { limparFiltros(); F.estoque = "semlucro"; $("#f-estoque").value = "semlucro"; irPara("produtos"); aplicarFiltros(); };
     $("#kpi-esg").onclick = () => { limparFiltros(); F.estoque = "sem"; $("#f-estoque").value = "sem"; irPara("produtos"); aplicarFiltros(); };
   }
 
@@ -2018,7 +2049,7 @@
 
   function htmlVendas() {
     const vendas = vendasDoPeriodo();
-    const r = M.resumoVendas(vendas, revPorId);
+    const r = M.resumoVendas(vendas, revPorId, gastosDe);
     const limite = agora() - E.relParadas * 86400000;
     const paradas = M.pecasNasMaletas([...E.movimentos.values()], revVivos())
       .filter((x) => x.desde !== null && x.desde < limite).sort((a, b) => a.desde - b.desde);
@@ -2033,8 +2064,8 @@
       <div class="kpis">
         ${kpi("Vendido", esc(C.formatarEuro(r.total)), `${fmtInt.format(r.n)} registo(s)`, "painel", "ouro")}
         ${kpi("Peças vendidas", fmtInt.format(r.pecas), `${r.porProduto.length} produto(s) diferentes`, "diamante")}
-        ${kpi("Comissões", esc(C.formatarEuro(r.comissao)), "pela comissão atual de cada revendedor", "pessoas")}
-        ${kpi("Fica para a loja", esc(C.formatarEuro(r.aReceber)), "vendido − comissões", "calc")}
+        ${kpi("Parte dos revendedores", esc(C.formatarEuro(r.comissao)), `% do lucro · lucro total ${esc(C.formatarEuro(r.lucro))}`, "pessoas")}
+        ${kpi("Fica para a loja", esc(C.formatarEuro(r.aReceber)), r.semLucro ? `${fmtInt.format(r.semLucro)} peça(s) vendidas sem lucro` : "vendido − parte dos revendedores", "calc", r.semLucro ? "kpi-alerta" : "")}
       </div>
       <div class="painel-grade tres">
         <div class="cartao vidro"><h3>Por revendedor</h3>
@@ -2116,10 +2147,10 @@
         <div class="cartao vidro">
           <h3>Fórmula e valores padrão</h3>
           <p class="ajuda">Usados em produtos novos. A cotação vale para todos os produtos. Partilhado entre os PCs.</p>
-          <div class="formula-box">Custo (€) = Valor (R$) ÷ <b>Cotação</b><br>Venda (€) = Custo × (1 + <b>Comissão</b> + <b>Lucro</b> + <b>IVA</b>) + <b>Frete</b> + <b>Embalagem</b> + <b>Alfândega</b></div>
+          <div class="formula-box">Custo (€) = Valor (R$) ÷ <b>Cotação</b><br>Venda (€) = Custo × (1 + <b>Lucro</b> + <b>IVA</b>) + <b>Frete</b> + <b>Embalagem</b> + <b>Alfândega</b> + <b>Equilíbrio</b></div>
           <div class="form">
             <label class="f"><span>Cotação (R$ por 1 €)</span><span class="sufixo"><input class="campo" data-cfg="cotacao" data-t="num" inputmode="decimal" value="${eur("cotacao")}"><em>R$</em></span></label>
-            <label class="f"><span>Comissão padrão</span><span class="sufixo"><input class="campo" data-cfg="comissao" data-t="pct" inputmode="decimal" value="${pct("comissao")}"><em>%</em></span></label>
+            <label class="f" title="Valor em € somado ao preço final dos produtos novos, fora o lucro"><span>Equilíbrio padrão</span><span class="sufixo"><input class="campo" data-cfg="equilibrio" data-t="num" inputmode="decimal" value="${eur("equilibrio")}"><em>€</em></span></label>
             <label class="f"><span>Lucro padrão</span><span class="sufixo"><input class="campo" data-cfg="lucro" data-t="pct" inputmode="decimal" value="${pct("lucro")}"><em>%</em></span></label>
             <label class="f"><span>IVA padrão</span><span class="sufixo"><input class="campo" data-cfg="iva" data-t="pct" inputmode="decimal" value="${pct("iva")}"><em>%</em></span></label>
             <label class="f"><span>Frete padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_transporte" data-t="num" inputmode="decimal" value="${eur("custo_transporte")}"><em>€</em></span></label>
@@ -2276,7 +2307,7 @@
   }
 
   function aplicarPadroesExistentes() {
-    const campos = [["comissao", "Comissão"], ["lucro", "Lucro"], ["iva", "IVA"], ["custo_transporte", "Frete"], ["custo_embalagem", "Embalagem"], ["iva_alfandega", "IVA alfândega"]];
+    const campos = [["equilibrio", "Equilíbrio"], ["lucro", "Lucro"], ["iva", "IVA"], ["custo_transporte", "Frete"], ["custo_embalagem", "Embalagem"], ["iva_alfandega", "IVA alfândega"]];
     abrirModal({
       titulo: "Aplicar padrões aos produtos", icone: "camadas",
       corpoHtml: `<p>Escolha quais valores padrão substituem os valores atuais dos produtos.</p>

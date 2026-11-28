@@ -50,10 +50,13 @@
     {
       id: "preco", icone: "calc", titulo: "Como o preço de venda é calculado",
       html: `
-        <p class="formula">Custo (€) = Valor (R$) ÷ Cotação<br>Venda (€) = Custo × (1 + Comissão + Lucro + IVA) + Frete + Embalagem + Alfândega</p>
+        <p class="formula">Custo (€) = Valor (R$) ÷ Cotação<br>Venda (€) = Custo × (1 + Lucro + IVA) + Frete + Embalagem + Alfândega + Equilíbrio<br>Gastos (€) = Custo + IVA + Frete + Embalagem + Alfândega &nbsp;·&nbsp; Lucro (€) = Venda − Gastos</p>
         <ul>
           <li>A <b>cotação</b> fica em <b>Configurações</b> e vale para todos os produtos: ao mudá-la, todos os preços são recalculados.</li>
-          <li>Comissão, lucro, IVA, frete, embalagem e alfândega têm um <b>valor padrão</b> (Configurações) usado nos produtos novos, mas cada produto pode ter o seu.</li>
+          <li><b>Equilíbrio</b> é um valor em € que soma ao preço final, fora o lucro. Ex.: a joia dá 50 €, mas quer vender a 52 € → equilíbrio 2.</li>
+          <li><b>Gastos</b> são tudo o que a loja gastou com a peça (fábrica, IVA, frete, embalagem, alfândega). O que passa disso é o <b>lucro</b>, e é sobre ele que se faz o acerto com o revendedor.</li>
+          <li>Produto <b>sem lucro</b> (preço de venda ≤ gastos) fica com o preço a <span class="vermelho">vermelho</span>, aparece no Painel e no filtro <b>Sem lucro</b>.</li>
+          <li>Equilíbrio, lucro, IVA, frete, embalagem e alfândega têm um <b>valor padrão</b> (Configurações) usado nos produtos novos, mas cada produto pode ter o seu.</li>
           <li><b>Aplicar padrões aos produtos existentes…</b> (Configurações) copia os padrões para os produtos já cadastrados.</li>
           <li>Na ficha do produto, a barra colorida mostra de onde vem cada parte do preço.</li>
         </ul>`,
@@ -62,7 +65,7 @@
       id: "lote", icone: "camadas", titulo: "Mudar muitos produtos de uma vez",
       html: `
         <ul>
-          <li><b>Ajuste em lote</b> (ícone de camadas): definir ou somar lucro, comissão, IVA, reajustar o valor em %, definir frete/embalagem/alfândega, categoria ou estoque. Escolha se vale para as <b>linhas selecionadas</b>, as <b>linhas filtradas</b> ou <b>todos os produtos</b>.</li>
+          <li><b>Ajuste em lote</b> (ícone de camadas): definir ou somar lucro, definir equilíbrio, IVA, reajustar o valor em %, definir frete/embalagem/alfândega, categoria ou estoque. Escolha se vale para as <b>linhas selecionadas</b>, as <b>linhas filtradas</b> ou <b>todos os produtos</b>.</li>
           <li><b>Localizar e substituir</b> (${k("Ctrl")} + ${k("H")}): troca um texto por outro nos nomes, códigos ou observações.</li>
           <li><b>Rateio de frete</b> (ícone do caminhão): divide o frete total de um lote pelas peças e aplica a cada produto.</li>
           <li>Tudo isto pode ser desfeito com ${k("Ctrl")} + ${k("Z")}.</li>
@@ -91,7 +94,7 @@
       id: "revendedores", icone: "pessoas", titulo: "Revendedores e maletas",
       html: `
         <ol>
-          <li><b>Revendedores → + Novo revendedor</b> (${k("Alt")} + ${k("N")}): nome, telefone, cidade, documento e <b>comissão</b>.</li>
+          <li><b>Revendedores → + Novo revendedor</b> (${k("Alt")} + ${k("N")}): nome, telefone, cidade, documento e a <b>parte do revendedor (% do lucro)</b> — ex.: 50 para meio a meio.</li>
           <li>Abra o revendedor → <b>Adicionar produtos</b>: pesquise, escolha a quantidade e clique em <b>+</b>. As peças <b>saem do estoque geral</b> e entram na maleta. Dica: escreva o código exato e ${k("Enter")} põe 1 peça.</li>
           <li><b>Romaneio</b>: imprime a lista da maleta com espaço para assinaturas, para entregar ao revendedor.</li>
         </ol>
@@ -100,8 +103,17 @@
           <li>Na tabela da maleta, <b>marque as peças que ele diz que vendeu</b> (e quantas, se tiver mais de uma).</li>
           <li>Clique em <b>Registar como vendidas</b>. As não marcadas continuam na maleta.</li>
           <li>Para devolver peças ao estoque geral: o botão de voltar na linha, ou <b>Devolver tudo</b>.</li>
-          <li>Quando ele pagar, clique em <b>Registar acerto pago</b>. O acerto mostra <b>vendido − comissão = a receber</b>.</li>
+          <li>Quando ele pagar, clique em <b>Registar acerto pago</b>.</li>
         </ol>
+        <h4>Como é feita a conta do acerto</h4>
+        <p>O acerto é <b>só sobre o lucro</b> de cada peça vendida:</p>
+        <ol>
+          <li><b>Lucro</b> = preço vendido − gastos da peça (fábrica, IVA, frete, embalagem, alfândega).</li>
+          <li>O revendedor fica com a % dele <b>do lucro</b> (ex.: 50%).</li>
+          <li><b>A receber</b> (o que ele entrega à loja) = gastos + a parte do lucro da loja.</li>
+        </ol>
+        <p class="dica">Ex.: peça vendida a 36,19 € com 25,00 € de gastos → lucro 11,19 €. Num acerto 50/50 o revendedor fica com 5,60 € e entrega 30,60 € à loja.</p>
+        <p>Os gastos ficam guardados no momento em que a venda é marcada, por isso mudar depois a cotação ou o frete não altera acertos já feitos. Peças vendidas sem lucro aparecem com aviso: o revendedor não recebe nada por elas.</p>
         <h4>Marquei uma venda por engano</h4>
         <p>Logo a seguir, o aviso no canto tem o botão <b>Desfazer</b>. Depois, no <b>Histórico</b> do revendedor, cada “Vendido” tem o botão <b>Desfazer</b>: a peça volta para a maleta e sai do acerto. Vendas que já entraram num acerto pago não podem ser desfeitas.</p>`,
     },
@@ -110,7 +122,7 @@
       html: `
         <ul>
           <li><b>Inventário:</b> nº de produtos, estoque geral, peças em maletas, valor de venda do estoque, lucro potencial e esgotados (clique para ver a lista).</li>
-          <li><b>Vendas:</b> escolha o período (este mês, mês passado, 30 dias, este ano, tudo) para ver o vendido, peças, comissões e o que fica para a loja.</li>
+          <li><b>Vendas:</b> escolha o período (este mês, mês passado, 30 dias, este ano, tudo) para ver o vendido, peças, a parte dos revendedores (sobre o lucro) e o que fica para a loja.</li>
           <li><b>Por revendedor</b>, <b>Mais vendidos</b> e <b>Paradas nas maletas</b> (peças há mais de 15–180 dias com o mesmo revendedor). Clique numa linha para abrir o revendedor.</li>
           <li><b>Exportar vendas</b> gera um CSV do período (abre no Excel).</li>
           <li><b>Relatório para imprimir</b> (barra dos produtos) imprime a lista de produtos com preços e totais.</li>
