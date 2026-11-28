@@ -28,9 +28,9 @@
   --campo-borda: rgba(255, 255, 255, .11);
   --hover: rgba(255, 255, 255, .055);
   --texto: #f6f2e8;
-  --texto-2: #b3ad9f;
-  --texto-3: #7d786d;
-  --ouro: #d9b44a;
+  --texto-2: #d2cbbb;
+  --texto-3: #a09a8c;
+  --ouro: #e2bf55;
   --ouro-claro: #f3dc8c;
   --ouro-escuro: #a67f1f;
   --ouro-fundo: rgba(217, 180, 74, .14);
@@ -241,6 +241,16 @@ textarea.campo { height: auto; padding: 8px 10px; resize: vertical; min-height: 
 #fx-input:read-only { color: var(--texto-2); }
 
 /* ---------- tabela (grade virtualizada) ---------- */
+/* tema escuro: fundo da tabela opaco e letras mais cheias, para ler bem */
+[data-theme="escuro"] .grade-moldura { background: #0f0f12; -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-theme="escuro"] .g-cab { background: #16161a; }
+[data-theme="escuro"] .g-cab .g-cel { color: #e2dccd; }
+[data-theme="escuro"] .g-linha { color: #fbf8f1; }
+[data-theme="escuro"] .g-linha.par { background: rgba(255, 255, 255, .035); }
+[data-theme="escuro"] .g-cel { font-size: 13.5px; font-weight: 500; -webkit-font-smoothing: auto; }
+[data-theme="escuro"] .g-cel.calc { color: #ddd6c7; }
+[data-theme="escuro"] .g-cel.venda { color: #f0cd63; font-weight: 650; }
+[data-theme="escuro"] .g-cel.vazio-cel { color: #8f897c; }
 .grade-moldura { flex: 1; min-height: 0; position: relative; overflow: hidden; padding: 0; }
 .grade { position: absolute; inset: 0; overflow: auto; outline: 0; contain: strict; }
 .grade-interno { position: relative; }
@@ -279,9 +289,7 @@ textarea.campo { height: auto; padding: 8px 10px; resize: vertical; min-height: 
 .btn-abrir svg { width: 14px; height: 14px; }
 .g-linha:hover .btn-abrir, .g-linha.sel .btn-abrir { opacity: 1; }
 .btn-abrir:hover { color: var(--ouro); background: var(--ouro-fundo); }
-.g-linha.esg .g-cel { color: var(--texto-3); }
 .g-linha.esg .g-cel.estoque { color: var(--perigo); font-weight: 600; }
-.g-linha.esg .g-cel.venda { color: color-mix(in srgb, var(--ouro) 55%, var(--texto-3)); }
 .etiqueta { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; background: var(--hover); border: 1px solid var(--vidro-borda); color: var(--texto-2); }
 .g-editor { position: absolute; z-index: 4; border: 2px solid var(--ouro); border-radius: 6px; background: var(--bg-2); color: var(--texto);
   padding: 0 8px; outline: 0; box-shadow: 0 8px 24px -6px rgba(0,0,0,.45), 0 0 0 4px var(--ouro-fundo); font-variant-numeric: tabular-nums; }
