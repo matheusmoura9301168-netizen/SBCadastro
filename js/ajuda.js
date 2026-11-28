@@ -101,7 +101,7 @@
         </ol>
         <h4>Quando o revendedor volta (conferência)</h4>
         <ol>
-          <li>Na tabela da maleta, <b>marque as peças que ele diz que vendeu</b> (e quantas, se tiver mais de uma).</li>
+          <li>Na tabela da maleta, <b>marque as peças que ele diz que vendeu</b> (e quantas, se tiver mais de uma). Use o campo <b>Filtrar por código ou nome</b> para achar o item; escrevendo o código e apertando ${k("Enter")}, marca 1 peça desse item.</li>
           <li>Clique em <b>Registar como vendidas</b>. As não marcadas continuam na maleta.</li>
           <li>Para devolver peças ao estoque geral: o botão de voltar na linha, ou <b>Devolver tudo</b>.</li>
           <li>Quando ele pagar, clique em <b>Registar acerto pago</b>.</li>

@@ -575,6 +575,10 @@ select.g-editor { height: auto; }
 
 /* conferência da maleta (marcar o que foi vendido) */
 .conf-ajuda { margin: -4px 0 0; color: var(--texto-3); font-size: 12.5px; }
+.mal-filtro { display: flex; align-items: center; gap: 10px; }
+.mal-filtro .busca { flex: 1; max-width: 420px; height: 38px; }
+.mal-filtro small { color: var(--texto-3); font-size: 12px; white-space: nowrap; }
+.conferencia tbody tr[hidden] { display: none; }
 .tabela .sel { width: 34px; text-align: center; padding-right: 0; }
 .tabela .sel input { width: 17px; height: 17px; accent-color: var(--ouro); margin: 0; cursor: pointer; vertical-align: middle; }
 .conferencia tbody tr { cursor: pointer; }

@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.9.4";
+  const VERSAO = "2.10.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -55,6 +55,7 @@
     historico: [],
     vista: "produtos",
     gavetaId: null,
+    malBusca: { rev: null, txt: "" }, // filtro dos itens da maleta aberta
     relPeriodo: "mes",       // período do relatório de vendas no Painel
     relParadas: 30,          // dias para uma peça contar como parada na maleta
   };
@@ -1309,12 +1310,15 @@
           </div></div>
         ${itens.length ? `<p class="ajuda conf-ajuda">Conferência: marque as peças que o revendedor diz que <b>vendeu</b> (e quantas, se tiver mais de uma).
             As que não forem marcadas continuam na maleta.</p>
+          <div class="mal-filtro"><label class="busca vidro">${ico("busca")}<input id="mal-busca" type="search" placeholder="Filtrar por código ou nome…" autocomplete="off" spellcheck="false" enterkeyhint="done"
+            value="${esc(E.malBusca.rev === r.id ? E.malBusca.txt : "")}" title="Enter com um só resultado marca 1 peça como vendida"></label><small id="mal-cont"></small></div>
           <div class="tabela-box"><table class="tabela conferencia">
           <thead><tr><th class="sel"><input type="checkbox" id="conf-todos" title="Marcar todas"></th><th class="m-esc">Código</th><th>Produto</th><th class="c">Na maleta</th>
             <th class="c">Vendidas</th><th class="n m-esc">Preço</th><th class="n m-esc">Total</th><th></th></tr></thead>
           <tbody>${itens.map(({ id, q, p }) => {
             const vivo = p && !p.excluido, pr = vivo ? precoDe(id) : 0;
-            return `<tr data-pid="${esc(id)}" data-q="${q}"${vivo ? "" : ' class="morto"'}>
+            const chave = semAcento(p ? [p.codigo, p.codigo_fabri, p.codigo_red, p.nome].join(" ") : "");
+            return `<tr data-pid="${esc(id)}" data-q="${q}" data-busca="${esc(chave)}"${vivo ? "" : ' class="morto"'}>
               <td class="sel"><input type="checkbox" class="conf-cx" aria-label="Vendida"></td>
               <td class="cod m-esc">${esc(p ? (p.codigo || p.codigo_fabri || "—") : "—")}</td>
               <td>${esc(p ? p.nome : "Produto removido")}${vivo ? "" : ' <span class="etiqueta">excluído</span>'}</td>
@@ -1405,9 +1409,38 @@
   function ligarConferencia(box) {
     const tab = $(".conferencia", box);
     if (!tab) return;
+    // filtro por código/nome dos itens da maleta
+    const busca = $("#mal-busca", box);
+    const filtrar = () => {
+      const termos = semAcento(busca.value).split(/\s+/).filter(Boolean);
+      E.malBusca = { rev: E.revSel, txt: busca.value };
+      const linhas = $$("tbody tr[data-pid]", tab);
+      let vis = 0;
+      for (const tr of linhas) { const ok = termos.every((t) => tr.dataset.busca.includes(t)); tr.hidden = !ok; if (ok) vis++; }
+      $("#mal-cont", box).textContent = termos.length ? `${vis} de ${linhas.length}` : "";
+      return linhas.filter((tr) => !tr.hidden);
+    };
+    if (busca) {
+      busca.addEventListener("input", filtrar);
+      // Enter com um só item: marca +1 peça vendida e limpa o filtro (bom para conferir código a código)
+      busca.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const vis = filtrar();
+        const termo = semAcento(busca.value).trim();
+        const exato = vis.filter((tr) => { const p = E.produtos.get(tr.dataset.pid); return p && [p.codigo, p.codigo_fabri, p.codigo_red].some((c) => semAcento(c).trim() === termo); });
+        const alvo = exato.length === 1 ? exato[0] : vis.length === 1 ? vis[0] : null;
+        if (!alvo) return toast(vis.length ? "Vários itens: escreva o código completo." : "Nenhum item da maleta com esse código.");
+        const atual = Math.trunc(Number($(".conf-qtd", alvo).value) || 0), q = Number(alvo.dataset.q);
+        if (atual >= q) toast("Todas as peças deste item já estão marcadas.");
+        definirConf(alvo, Math.min(q, atual + 1)); atualizarConf(box);
+        busca.value = ""; filtrar(); busca.focus();
+      });
+      filtrar();
+    }
     tab.addEventListener("change", (e) => {
       const tr = e.target.closest("tr[data-pid]");
-      if (e.target.id === "conf-todos") { $$("tr[data-pid]", tab).forEach((l) => definirConf(l, e.target.checked ? l.dataset.q : 0)); }
+      if (e.target.id === "conf-todos") { $$("tr[data-pid]:not([hidden])", tab).forEach((l) => definirConf(l, e.target.checked ? l.dataset.q : 0)); }
       else if (tr && e.target.classList.contains("conf-cx")) definirConf(tr, e.target.checked ? tr.dataset.q : 0);
       else if (tr && e.target.classList.contains("conf-qtd")) definirConf(tr, e.target.value);
       atualizarConf(box);
