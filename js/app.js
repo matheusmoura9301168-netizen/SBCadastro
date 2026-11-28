@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.9.1";
+  const VERSAO = "2.9.2";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -316,8 +316,8 @@
     { chave: "codigo", titulo: "Cód. interno", larg: 112, alin: "c", editavel: true, tipo: "texto" },
     { chave: "nome", titulo: "Nome do produto", larg: 270, alin: "", editavel: true, tipo: "texto", fixa: true },
     { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
-    { chave: "preco_venda", titulo: "Preço venda (€)", larg: 132, alin: "d", editavel: true, tipo: "euro", dica: "O preço que vai cobrar. Vazio = usa o preço sugestão" },
-    { chave: "sugestao", titulo: "Preço sugestão (€)", larg: 142, alin: "d", editavel: false, calc: true, dica: "Pela fórmula: custo × (1 + lucro + IVA) + frete + embalagem + alfândega + ajuste" },
+    { chave: "preco_venda", titulo: "Preço venda (€)", destaque: true, larg: 132, alin: "d", editavel: true, tipo: "euro", dica: "O preço que vai cobrar. Vazio = usa o preço sugestão" },
+    { chave: "sugestao", titulo: "Preço sugestão (€)", destaque: false, larg: 142, alin: "d", editavel: false, calc: true, dica: "Pela fórmula: custo × (1 + lucro + IVA) + frete + embalagem + alfândega + ajuste" },
     { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
     { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
     { chave: "lucro", titulo: "Lucro", larg: 86, alin: "c", editavel: true, tipo: "pct" },

@@ -1,6 +1,6 @@
 /* SBCadastro — service worker: guarda o app no PC para abrir sem internet.
  * Ao publicar uma versão nova, aumente VERSAO para os PCs atualizarem. */
-const VERSAO = "sbcadastro-v2.9.1";
+const VERSAO = "sbcadastro-v2.9.2";
 const ARQUIVOS = [
   "./", "index.html", "css/app.css", "manifest.webmanifest",
   "js/config.js", "js/calc.js", "js/csv.js", "js/sync-core.js", "js/maletas.js", "js/db.js", "js/drive.js", "js/ajuda.js", "js/grid.js", "js/app.js",
@@ -24,7 +24,8 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
   // rede primeiro (para receber atualizações), cache se estiver sem internet
   e.respondWith(
-    fetch(e.request).then((resp) => {
+    // "no-cache": confirma sempre com o servidor (evita misturar ficheiros de versões diferentes)
+    fetch(e.request, { cache: "no-cache" }).then((resp) => {
       if (resp.ok) { const copia = resp.clone(); caches.open(VERSAO).then((c) => c.put(e.request, copia)); }
       return resp;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match("index.html")))

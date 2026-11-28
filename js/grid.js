@@ -123,7 +123,7 @@
       this.cab.textContent = "";
       for (const c of this.colunas) {
         const d = document.createElement("div");
-        d.className = "g-cel " + (c.alin || "") + (c.calc ? " calc" : "");
+        d.className = "g-cel " + (c.alin || "") + ((c.destaque ?? c.calc) ? " calc" : "");
         d.dataset.chave = c.ordenavel === false ? "" : c.chave;
         d.title = c.dica || c.titulo;
         const s = document.createElement("span");
