@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.9.2";
+  const VERSAO = "2.9.3";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1740,6 +1740,7 @@
   function fecharGaveta(deVoltar) {
     const estava = $("#gaveta").classList.contains("aberta");
     E.gavetaId = null; $("#gaveta").classList.remove("aberta"); $("#gaveta").setAttribute("aria-hidden", "true");
+    delete $("#gaveta").dataset.pid; // ao abrir de novo, começa no topo
     if (estava && deVoltar !== true) Voltar.fechou("gaveta");
     if (E.vista === "produtos" && !ehToque.matches) grade.focar();
   }
@@ -1754,10 +1755,34 @@
       ${c.margem <= 0.005 ? `<div class="aviso">${ico("alerta")}<span><b>Sem lucro:</b> o preço de venda não passa dos gastos. Aumente o lucro ou o ajuste, senão o revendedor não ganha nada com esta peça.</span></div>` : ""}`;
   }
 
+  /**
+   * Redesenha a ficha sem "saltar": se é o mesmo produto, mantém a posição da
+   * rolagem e o campo onde a pessoa estava a escrever (e o cursor dentro dele).
+   */
   function desenharGaveta() {
+    const g = $("#gaveta");
+    const mesmo = g.dataset.pid && g.dataset.pid === E.gavetaId;
+    const corpo = $(".gav-corpo", g);
+    const rolagem = mesmo && corpo ? corpo.scrollTop : 0;
+    const ativo = mesmo && document.activeElement && g.contains(document.activeElement) ? document.activeElement : null;
+    const campoAtivo = ativo && ativo.dataset ? ativo.dataset.campo : null;
+    let sel = null;
+    try { if (campoAtivo && ativo.selectionStart != null) sel = [ativo.selectionStart, ativo.selectionEnd]; } catch (_) { /* select/textarea sem seleção */ }
+    _desenharGaveta();
+    if (!E.gavetaId) return;
+    g.dataset.pid = E.gavetaId;
+    const novoCorpo = $(".gav-corpo", g);
+    if (novoCorpo && rolagem) novoCorpo.scrollTop = rolagem;
+    if (campoAtivo) {
+      const el = $(`[data-campo="${campoAtivo}"]`, g);
+      if (el) { el.focus({ preventScroll: true }); if (sel) { try { el.setSelectionRange(sel[0], sel[1]); } catch (_) { /* */ } } }
+    }
+  }
+
+  function _desenharGaveta() {
     const p = E.produtos.get(E.gavetaId);
     const g = $("#gaveta");
-    if (!p || p.excluido) { fecharGaveta(); return; }
+    if (!p || p.excluido) { delete g.dataset.pid; fecharGaveta(); return; }
     const c = E.calc.get(p.id);
     const campo = (chave, rot, sufixo, largo) => {
       const col = COLUNAS.find((x) => x.chave === chave);
