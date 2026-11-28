@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.5.0";
+  const VERSAO = "2.5.1";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -264,6 +264,8 @@
     { chave: "codigo_fabri", titulo: "Cód. fabr.", larg: 112, alin: "c", editavel: true, tipo: "texto" },
     { chave: "codigo_red", titulo: "Código RED", larg: 110, alin: "c", editavel: true, tipo: "texto" },
     { chave: "nome", titulo: "Nome do produto", larg: 270, alin: "", editavel: true, tipo: "texto", fixa: true },
+    { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
+    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + comissão + lucro + IVA) + frete + embalagem + alfândega" },
     { chave: "tipo", titulo: "Categoria", larg: 132, alin: "c", editavel: true, tipo: "opcao", opcoes: () => E.config.categorias },
     { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
     { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
@@ -273,8 +275,6 @@
     { chave: "custo_transporte", titulo: "Frete (€)", larg: 98, alin: "d", editavel: true, tipo: "euro" },
     { chave: "custo_embalagem", titulo: "Emb. (€)", larg: 92, alin: "d", editavel: true, tipo: "euro" },
     { chave: "iva_alfandega", titulo: "Alfândega (€)", larg: 118, alin: "d", editavel: true, tipo: "euro", oculta: true },
-    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + comissão + lucro + IVA) + frete + embalagem + alfândega" },
-    { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
     { chave: "maletas", titulo: "Em maletas", larg: 104, alin: "c", editavel: false, calc: true, dica: "Peças nas maletas dos revendedores" },
     { chave: "total", titulo: "Total (€)", larg: 116, alin: "d", editavel: false, calc: true, oculta: true, dica: "Preço de venda × estoque" },
     { chave: "observacao", titulo: "Observações", larg: 240, alin: "", editavel: true, tipo: "texto" },
