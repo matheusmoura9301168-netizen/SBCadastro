@@ -58,6 +58,7 @@
     tipo: ["tipo", "categoria"],
     valor_real: ["valor_real", "real", "valor_r", "valor_ref", "valor"],
     equilibrio: ["equilibrio", "equilibrio_eur", "ajuste", "ajuste_eur"],
+    preco_venda: ["preco_venda", "preco_venda_eur", "preco_final"],
     lucro: ["lucro", "lucro_pct", "lucro_%", "margem"],
     iva: ["iva", "iva_pct", "iva_%"],
     custo_transporte: ["custo_transporte", "transporte", "frete", "frete_eur"],
@@ -126,7 +127,7 @@
     const d = ";";
     const cab = ["id", "codigo", "codigo_fabri", "codigo_red", "nome", "tipo", "valor_real",
       "ajuste_eur", "lucro_pct", "iva_pct", "frete_eur", "embalagem_eur", "alfandega_eur",
-      "quantidade", "custo_eur", "venda_eur", "observacao"];
+      "quantidade", "custo_eur", "sugestao_eur", "preco_venda_eur", "observacao"];
     const out = [cab.join(d)];
     for (const p of produtos) {
       const c = C.calcularPreco(p, cfg);
@@ -134,7 +135,7 @@
         p.id, p.codigo, p.codigo_fabri, p.codigo_red, p.nome, p.tipo, num(p.valor_real),
         num(p.equilibrio, 4), num(p.lucro * 100, 4), num(p.iva * 100, 4),
         num(p.custo_transporte, 4), num(p.custo_embalagem), num(p.iva_alfandega),
-        p.quantidade, num(c.custo), num(c.venda), p.observacao,
+        p.quantidade, num(c.custo), num(c.sugestao), p.preco_venda > 0 ? num(p.preco_venda) : "", p.observacao,
       ].map((x) => celula(x, d)).join(d));
     }
     return "﻿" + out.join("\r\n");

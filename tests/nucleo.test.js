@@ -318,3 +318,17 @@ test("acerto: vendas antigas sem gastos guardados usam os gastos atuais do produ
   const r = MAL.resumoVendas([v.mov], () => rev, () => 6.9);
   perto(r.comissao, 1.5); perto(r.lucro, 3);
 });
+
+
+test("preço de venda escrito substitui a sugestão; vazio usa a sugestão", () => {
+  const p = { valor_real: 30, lucro: 0.5, iva: 0.85, custo_transporte: 0, custo_embalagem: 1.5, iva_alfandega: 0 };
+  const a = C.calcularPreco(p, { cotacao: 6 });
+  perto(a.sugestao, 5 + 2.5 + 4.25 + 1.5); perto(a.venda, a.sugestao); assert.equal(a.precoManual, false);
+  const b = C.calcularPreco(Object.assign({}, p, { preco_venda: 20 }), { cotacao: 6 });
+  perto(b.venda, 20); perto(b.sugestao, a.sugestao); assert.equal(b.precoManual, true);
+  perto(b.margem, 20 - b.gastos);
+  const baixo = C.calcularPreco(Object.assign({}, p, { preco_venda: 5 }), { cotacao: 6 });
+  assert.ok(baixo.margem < 0);              // escrito abaixo dos gastos → sem lucro
+  assert.equal(C.normalizarProduto({ nome: "x", preco_venda: "" }).preco_venda, 0);
+  assert.equal(C.normalizarProduto({ nome: "x", preco_venda: "52,5" }).preco_venda, 52.5);
+});

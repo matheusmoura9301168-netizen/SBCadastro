@@ -277,6 +277,7 @@ textarea.campo { height: auto; padding: 8px 10px; resize: vertical; min-height: 
 .g-cel.dup { color: var(--perigo); font-weight: 650; }
 .g-cel.sem-lucro, [data-theme="escuro"] .g-cel.venda.sem-lucro, [data-theme="escuro"] .g-cel.calc.sem-lucro { color: var(--perigo); }
 .g-linha.sem-lucro { box-shadow: inset 3px 0 0 var(--perigo); }
+.g-cel.venda.auto { opacity: .62; font-weight: 500; font-style: italic; }
 .lm-card.sem-lucro .lm-num b { color: var(--perigo); }
 .neg { color: var(--perigo) !important; }
 .gastos-linha { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--ouro-borda); font-size: 12.5px; color: var(--texto-2); }

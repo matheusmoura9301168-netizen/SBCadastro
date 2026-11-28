@@ -43,7 +43,8 @@ Se um revendedor for excluído, as peças da maleta voltam ao estoque geral.
 
 ```
 Custo (€) = Valor (R$) ÷ Cotação
-Venda (€)  = Custo × (1 + Lucro + IVA) + Frete + Embalagem + IVA Alfândega + Ajuste
+Sugestão (€) = Custo × (1 + Lucro + IVA) + Frete + Embalagem + IVA Alfândega + Ajuste
+Venda (€)    = o Preço venda escrito no produto (se estiver vazio, a sugestão)
 Gastos (€) = Custo + IVA + Frete + Embalagem + IVA Alfândega
 Lucro (€)  = Venda − Gastos   ← o acerto com o revendedor é sobre este valor
 ```

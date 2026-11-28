@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.8.2";
+  const VERSAO = "2.9.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -316,7 +316,8 @@
     { chave: "codigo", titulo: "Cód. interno", larg: 112, alin: "c", editavel: true, tipo: "texto" },
     { chave: "nome", titulo: "Nome do produto", larg: 270, alin: "", editavel: true, tipo: "texto", fixa: true },
     { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
-    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + lucro + IVA) + frete + embalagem + alfândega + ajuste" },
+    { chave: "sugestao", titulo: "Preço sugestão (€)", larg: 142, alin: "d", editavel: false, calc: true, dica: "Pela fórmula: custo × (1 + lucro + IVA) + frete + embalagem + alfândega + ajuste" },
+    { chave: "preco_venda", titulo: "Preço venda (€)", larg: 132, alin: "d", editavel: true, tipo: "euro", dica: "O preço que vai cobrar. Vazio = usa o preço sugestão" },
     { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
     { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
     { chave: "lucro", titulo: "Lucro", larg: 86, alin: "c", editavel: true, tipo: "pct" },
@@ -338,7 +339,8 @@
     const c = E.calc.get(p.id);
     if (!c) return 0;
     if (chave === "custo") return c.custo;
-    if (chave === "venda") return c.venda;
+    if (chave === "venda" || chave === "preco_venda") return c.venda;
+    if (chave === "sugestao") return c.sugestao;
     if (chave === "margem") return c.margem;
     if (chave === "total") return c.venda * (p.quantidade || 0);
     if (chave === "maletas") return E.emMaletas.get(p.id) || 0;
@@ -350,11 +352,14 @@
     switch (col.chave) {
       case "_n": return { html: `<span>${i + 1}</span>${ABRIR_HTML}`, classe: "num-linha" };
       case "custo": return { texto: C.formatarEuro(valorCalc(p, "custo")), classe: "calc" };
-      case "venda": {
+      case "sugestao": return { texto: C.formatarEuro(valorCalc(p, "sugestao")), classe: "calc" };
+      case "preco_venda": {
         const c = E.calc.get(p.id);
-        return c && c.margem <= 0.005
-          ? { texto: C.formatarEuro(c.venda), classe: "venda sem-lucro", dica: `Sem lucro: o preço de venda (${C.formatarEuro(c.venda)}) não passa dos gastos (${C.formatarEuro(c.gastos)}). Aumente o lucro ou o ajuste.` }
-          : { texto: C.formatarEuro(valorCalc(p, "venda")), classe: "venda" };
+        if (!c) return { texto: "—", classe: "vazio-cel" };
+        const auto = !c.precoManual;
+        if (c.margem <= 0.005) return { texto: C.formatarEuro(c.venda), classe: "venda sem-lucro" + (auto ? " auto" : ""),
+          dica: `Sem lucro: o preço de venda (${C.formatarEuro(c.venda)}) não passa dos gastos (${C.formatarEuro(c.gastos)}).` };
+        return { texto: C.formatarEuro(c.venda), classe: "venda" + (auto ? " auto" : ""), dica: auto ? "Sem preço escrito: está a usar o preço sugestão" : "" };
       }
       case "margem": { const v = valorCalc(p, "margem"); return { texto: C.formatarEuro(v), classe: v <= 0.005 ? "calc sem-lucro" : "calc" }; }
       case "total": return { texto: C.formatarEuro(valorCalc(p, "total")), classe: "calc" };
@@ -377,7 +382,7 @@
     const v = p[col.chave];
     switch (col.tipo) {
       case "pct": return numEdicao(v * 100);
-      case "real": case "euro": return numEdicao(v);
+      case "real": case "euro": return col.chave === "preco_venda" && !(v > 0) ? "" : numEdicao(v);
       case "int": return String(v ?? 0);
       default: return String(v ?? "");
     }
@@ -450,7 +455,7 @@
     }
     contarCodigos();
     if (descricao && descricao !== "importar CSV") {
-      const CAMPOS_PRECO = ["valor_real", "lucro", "iva", "custo_transporte", "custo_embalagem", "iva_alfandega", "equilibrio"];
+      const CAMPOS_PRECO = ["valor_real", "lucro", "iva", "custo_transporte", "custo_embalagem", "iva_alfandega", "equilibrio", "preco_venda"];
       const perdeu = novos.filter((p) => !p.excluido && semLucro(p) && (!antes.get(p.id) || CAMPOS_PRECO.some((k) => antes.get(p.id)[k] !== p[k])));
       if (perdeu.length === 1) toast(`Atenção: “${perdeu[0].nome}” fica sem lucro (preço ${C.formatarEuro(E.calc.get(perdeu[0].id).venda)} ≤ gastos ${C.formatarEuro(E.calc.get(perdeu[0].id).gastos)}).`, "erro");
       else if (perdeu.length > 1) toast(`Atenção: ${perdeu.length} produtos ficam sem lucro (preço de venda ≤ gastos). O filtro “Sem lucro” mostra-os.`, "erro");
@@ -542,7 +547,7 @@
     const col = COLUNAS.find((c) => c.chave === o.chave);
     const dir = o.desc ? -1 : 1;
     let chaveFn;
-    if (col && col.calc) chaveFn = (p) => valorCalc(p, o.chave);
+    if (col && (col.calc || col.chave === "preco_venda")) chaveFn = (p) => valorCalc(p, o.chave);
     else chaveFn = (p) => p[o.chave];
     const texto = col && (col.tipo === "texto" || col.tipo === "opcao");
     lista.sort((a, b) => {
@@ -721,7 +726,7 @@
       const c = E.calc.get(p.id);
       const n2 = (x) => numEdicao(x, 2);
       if (col.chave === "custo") inp.value = `= ${n2(p.valor_real)} ÷ ${n2(c.cotacao)}   →   ${C.formatarEuro(c.custo)}`;
-      else if (col.chave === "venda") inp.value = `= ${n2(c.custo)} × (1 + ${n2(p.lucro)} + ${n2(p.iva)}) + ${n2(p.custo_transporte)} + ${n2(p.custo_embalagem)} + ${n2(p.iva_alfandega)} + ${n2(p.equilibrio || 0)}   →   ${C.formatarEuro(c.venda)}`;
+      else if (col.chave === "sugestao") inp.value = `= ${n2(c.custo)} × (1 + ${n2(p.lucro)} + ${n2(p.iva)}) + ${n2(p.custo_transporte)} + ${n2(p.custo_embalagem)} + ${n2(p.iva_alfandega)} + ${n2(p.equilibrio || 0)}   →   ${C.formatarEuro(c.venda)}`;
       else if (col.chave === "margem") inp.value = `= ${n2(c.venda)} − gastos ${n2(c.gastos)}   →   ${C.formatarEuro(c.margem)}`;
       else if (col.chave === "maletas") inp.value = quemTem(p.id) || "Nenhuma peça em maletas";
       else inp.value = `= ${n2(c.venda)} × ${p.quantidade}   →   ${C.formatarEuro(c.venda * p.quantidade)}`;
@@ -811,6 +816,7 @@
     { id: "definir_lucro", rot: "Definir lucro (%)", campo: "lucro", tipo: "pct" },
     { id: "somar_lucro", rot: "Somar ao lucro (pontos %)", campo: "lucro", tipo: "pct", somar: true },
     { id: "definir_equilibrio", rot: "Definir ajuste (€)", campo: "equilibrio", tipo: "num" },
+    { id: "definir_preco_venda", rot: "Definir preço de venda (€) — 0 = usar sugestão", campo: "preco_venda", tipo: "num" },
     { id: "definir_iva", rot: "Definir IVA (%)", campo: "iva", tipo: "pct" },
     { id: "reajustar_valor", rot: "Reajustar valor R$ (± %)", campo: "valor_real", tipo: "fator" },
     { id: "definir_valor", rot: "Definir valor (R$)", campo: "valor_real", tipo: "num" },
@@ -1740,9 +1746,10 @@
 
   function htmlComposicao(c) {
     const partes = ["custo", "lucro", "equilibrio", "iva", "frete", "embalagem", "alfandega"];
-    const total = c.venda || 1;
+    const total = c.sugestao || 1;
     return `<div class="barra-comp">${partes.filter((k) => c[k] > 0).map((k) => `<i style="flex:${c[k] / total};background:${CORES_COMP[k]}" title="${ROT_COMP[k]}"></i>`).join("")}</div>
       <div class="legenda">${partes.map((k) => `<div><span class="ponto" style="background:${CORES_COMP[k]}"></span>${ROT_COMP[k]}<b>${esc(C.formatarEuro(c[k]))}</b></div>`).join("")}</div>
+      ${c.precoManual ? `<div class="gastos-linha"><span>Preço sugestão <b>${esc(C.formatarEuro(c.sugestao))}</b></span><span>Preço de venda escrito <b>${esc(C.formatarEuro(c.venda))}</b> <small>(${c.venda >= c.sugestao ? "+" : "−"}${esc(C.formatarEuro(Math.abs(c.venda - c.sugestao)))})</small></span></div>` : ""}
       <div class="gastos-linha"><span>Gastos da loja <b>${esc(C.formatarEuro(c.gastos))}</b></span><span>Lucro para o acerto <b class="${c.margem <= 0.005 ? "neg" : ""}">${esc(C.formatarEuro(c.margem))}</b></span></div>
       ${c.margem <= 0.005 ? `<div class="aviso">${ico("alerta")}<span><b>Sem lucro:</b> o preço de venda não passa dos gastos. Aumente o lucro ou o ajuste, senão o revendedor não ganha nada com esta peça.</span></div>` : ""}`;
   }
@@ -1763,7 +1770,7 @@
         <button class="btn-ico" data-g="fechar" title="Fechar (Esc)">${ico("x")}</button></div>
       <div class="gav-corpo">
         ${Fotos.html(p)}
-        <div class="preco-destaque"><small>Preço de venda</small><div class="valor" id="g-venda">${esc(C.formatarEuro(c.venda))}</div><div id="g-comp">${htmlComposicao(c)}</div></div>
+        <div class="preco-destaque"><small id="g-venda-rot">${c.precoManual ? "Preço de venda" : "Preço de venda (sugestão)"}</small><div class="valor" id="g-venda">${esc(C.formatarEuro(c.venda))}</div><div id="g-comp">${htmlComposicao(c)}</div></div>
         <h3 class="titulo-sec">Identificação</h3>
         <div class="form">
           ${campo("nome", "Nome do produto", "", true)}
@@ -1776,6 +1783,8 @@
         <h3 class="titulo-sec">Preço</h3>
         <div class="form">
           ${campo("valor_real", "Valor de compra", "R$")}${campo("quantidade", "Estoque geral", "pçs")}
+          <label class="f"><span>Preço de venda</span><span class="sufixo"><input class="campo" data-campo="preco_venda" value="${esc(p.preco_venda > 0 ? numEdicao(p.preco_venda) : "")}" placeholder="${esc(numEdicao(c.sugestao, 2))} (sugestão)" autocomplete="off" inputmode="decimal" enterkeyhint="done"><em>€</em></span></label>
+          <div class="f"><span>Preço sugestão</span><div class="nota-maleta" id="g-sugestao">${esc(C.formatarEuro(c.sugestao))}</div></div>
           ${E.emMaletas.get(p.id) ? `<div class="f largo"><span>Em maletas (${fmtInt.format(E.emMaletas.get(p.id))} pçs)</span><div class="nota-maleta">${esc(quemTem(p.id))}</div></div>` : ""}
           ${campo("lucro", "Lucro", "%")}${campo("equilibrio", "Ajuste", "€")}
           ${campo("iva", "IVA", "%")}${campo("custo_transporte", "Frete", "€")}
@@ -1978,6 +1987,8 @@
     for (const inp of $$("[data-campo]", g)) { try { p = aplicarValor(p, inp.dataset.campo, inp.value) || p; } catch (_) { /* ignora até ficar válido */ } }
     const c = C.calcularPreco(p, E.config);
     $("#g-venda", g).textContent = C.formatarEuro(c.venda);
+    if ($("#g-sugestao", g)) $("#g-sugestao", g).textContent = C.formatarEuro(c.sugestao);
+    if ($("#g-venda-rot", g)) $("#g-venda-rot", g).textContent = c.precoManual ? "Preço de venda" : "Preço de venda (sugestão)";
     $("#g-comp", g).innerHTML = htmlComposicao(c);
   }
 

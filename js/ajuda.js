@@ -50,9 +50,10 @@
     {
       id: "preco", icone: "calc", titulo: "Como o preço de venda é calculado",
       html: `
-        <p class="formula">Custo (€) = Valor (R$) ÷ Cotação<br>Venda (€) = Custo × (1 + Lucro + IVA) + Frete + Embalagem + Alfândega + Ajuste<br>Gastos (€) = Custo + IVA + Frete + Embalagem + Alfândega &nbsp;·&nbsp; Lucro (€) = Venda − Gastos</p>
+        <p class="formula">Custo (€) = Valor (R$) ÷ Cotação<br>Venda (€) = Custo × (1 + Lucro + IVA) + Frete + Embalagem + Alfândega + Ajuste  → <b>Preço sugestão</b><br>Gastos (€) = Custo + IVA + Frete + Embalagem + Alfândega &nbsp;·&nbsp; Lucro (€) = Preço de venda − Gastos</p>
         <ul>
           <li>A <b>cotação</b> fica em <b>Configurações</b> e vale para todos os produtos: ao mudá-la, todos os preços são recalculados.</li>
+          <li><b>Preço venda</b> é o preço que você cobra: escreva na coluna <b>Preço venda</b> (ou na ficha do produto). Se ficar vazio, o app usa o <b>Preço sugestão</b> (aparece em itálico, mais claro). O preço de venda é o usado nas maletas, nas vendas, no acerto e nos relatórios.</li>
           <li><b>Ajuste</b> é um valor em € que soma ao preço final, fora o lucro. Ex.: a joia dá 50 €, mas quer vender a 52 € → ajuste 2.</li>
           <li><b>Gastos</b> são tudo o que a loja gastou com a peça (fábrica, IVA, frete, embalagem, alfândega). O que passa disso é o <b>lucro</b>, e é sobre ele que se faz o acerto com o revendedor.</li>
           <li>Produto <b>sem lucro</b> (preço de venda ≤ gastos) fica com o preço a <span class="vermelho">vermelho</span>, aparece no Painel e no filtro <b>Sem lucro</b>.</li>
