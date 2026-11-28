@@ -123,6 +123,24 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .vidro.forte { background: var(--vidro-forte); }
 .leve .vidro { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--vidro-forte); }
 .leve .bolha { animation: none; }
+
+/* ---------- MODO LEVE (PCs fracos): nada de desfoque, sombras, degradês grandes nem animações ---------- */
+.leve .fundo { background: var(--bg); }
+.leve .bolha { display: none; }
+.leve *, .leve *::before, .leve *::after {
+  animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+  transition: none !important; scroll-behavior: auto !important;
+}
+.leve .sync-pill.ativo svg { animation: gira 1.2s linear infinite !important; } /* o único indicador que fica: sincronização em curso */
+.leve .sync-pill.atencao { animation: none !important; }
+.leve, .leve * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.leve .vidro, .leve .kpi, .leve .modal, .leve .toast, .leve .gaveta, .leve .btn, .leve .busca, .leve .campo, .leve select { box-shadow: none !important; }
+.leve .marca-ico, .leve .vazio > svg { filter: none; }
+.leve .btn.ouro, .leve .segmentado button.ativo, .leve .ad-mais { background: var(--ouro); }
+.leve .btn.ouro:hover { filter: none; }
+.leve .preco-destaque { background: var(--ouro-fundo); }
+.leve .barra-linha .trilho i { background: var(--ouro); }
+.leve .g-linha { will-change: auto; }
 @media (prefers-reduced-motion: reduce) { .bolha { animation: none; } * { transition: none !important; } }
 
 /* ---------- layout ---------- */
@@ -246,6 +264,17 @@ textarea.campo { height: auto; padding: 8px 10px; resize: vertical; min-height: 
 .g-cel.num-linha { color: var(--texto-3); font-size: 12px; justify-content: center; padding: 0; gap: 2px; }
 .g-cel.ativa { box-shadow: inset 0 0 0 2px var(--ouro); border-radius: 4px; background: var(--ouro-fundo); }
 .g-cel.vazio-cel { color: var(--texto-3); }
+.g-cel.dup { color: var(--perigo); font-weight: 650; }
+.nota-dup { color: var(--perigo); font-size: 12px; margin-top: 4px; }
+/* foto do produto (só na ficha) */
+.g-foto { flex: none; position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--vidro-borda); background: var(--campo); aspect-ratio: 4 / 3; display: grid; place-items: center; }
+.g-foto img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
+.g-foto .carregando { color: var(--texto-3); font-size: 12.5px; }
+.g-foto-acoes { flex: none; display: flex; gap: 8px; margin-top: 8px; }
+.g-foto-vazia { flex: none; width: 100%; padding: 14px; border: 1px dashed var(--ouro-borda); border-radius: 14px; background: none; color: var(--texto-2); display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; font: inherit; }
+.g-foto-vazia:hover { color: var(--ouro); border-color: var(--ouro); }
+.g-foto-vazia svg, .g-foto-acoes svg { width: 18px; height: 18px; }
+.foto-grande { display: block; max-width: 100%; max-height: 75vh; margin: 0 auto; border-radius: 10px; }
 .btn-abrir { width: 24px; height: 24px; display: grid; place-items: center; border: 0; background: none; color: var(--texto-3); border-radius: 6px; cursor: pointer; opacity: 0; }
 .btn-abrir svg { width: 14px; height: 14px; }
 .g-linha:hover .btn-abrir, .g-linha.sel .btn-abrir { opacity: 1; }
@@ -352,6 +381,13 @@ select.g-editor { height: auto; }
 .kpi.clicavel { cursor: pointer; transition: border-color var(--trans), transform var(--trans); }
 .kpi.clicavel:hover { border-color: var(--ouro-borda); transform: translateY(-2px); }
 .painel-grade { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; }
+.painel-grade.tres { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sec-vendas { margin-top: 10px; }
+.sec-vendas h2 { font: 600 22px/1.2 var(--fonte-marca); margin: 0; }
+.sec-vendas .grupo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cartao h3 select { font-size: 12px; padding: 3px 26px 3px 8px; margin-left: 6px; }
+@media (max-width: 1100px) { .painel-grade.tres { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 720px) { .sec-vendas .grupo { width: 100%; } .sec-vendas .segmentado { max-width: 100%; overflow-x: auto; scrollbar-width: none; } .sec-vendas .segmentado button { white-space: nowrap; padding: 6px 11px; } }
 .cartao { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .cartao h3 { margin: 0; font: 600 19px var(--fonte-marca); }
 .cartao h3 small { font: 400 12px var(--fonte); color: var(--texto-3); margin-left: 6px; }
@@ -488,7 +524,7 @@ select.g-editor { height: auto; }
   .marca { justify-content: center; padding: 0; }
   .nav-item, .btn-tema, .sync-pill { justify-content: center; padding: 10px; }
   .nav-item.ativo::before { left: -8px; }
-  .painel-grade { grid-template-columns: 1fr; }
+  .painel-grade, .painel-grade.tres { grid-template-columns: 1fr; }
   #btn-novo span, #rev-novo span { display: none; }
   .rev-baixo { grid-template-columns: 1fr; }
 }

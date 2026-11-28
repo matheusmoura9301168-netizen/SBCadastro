@@ -5,11 +5,12 @@
  *   store "revendedores": { id, nome, ..., maleta: { produtoId: qtd } }
  *   store "movimentos":   { id, tipo, revendedorId, produtoId, qtd, em, ... }
  *   store "meta":         chave → valor  (config, sync)
+ *   store "fotos":        id da foto no Drive → Blob (cópia local, para abrir rápido e sem internet)
  * ========================================================================== */
 (function (root) {
   "use strict";
   const NOME = "sbcadastro";
-  const VERSAO = 2;
+  const VERSAO = 3;
   const COLECOES = ["produtos", "revendedores", "movimentos"];
   let dbPromise = null;
 
@@ -21,6 +22,7 @@
         const db = req.result;
         for (const c of COLECOES) if (!db.objectStoreNames.contains(c)) db.createObjectStore(c, { keyPath: "id" });
         if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
+        if (!db.objectStoreNames.contains("fotos")) db.createObjectStore("fotos");
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -77,6 +79,23 @@
     return fim(tx);
   }
 
+  async function lerFoto(id) {
+    const db = await abrir();
+    return (await prom(db.transaction("fotos").objectStore("fotos").get(id))) || null;
+  }
+  async function gravarFoto(id, blob) {
+    const db = await abrir();
+    const tx = db.transaction("fotos", "readwrite");
+    tx.objectStore("fotos").put(blob, id);
+    return fim(tx);
+  }
+  async function apagarFoto(id) {
+    const db = await abrir();
+    const tx = db.transaction("fotos", "readwrite");
+    tx.objectStore("fotos").delete(id);
+    return fim(tx);
+  }
+
   /** Pede ao navegador para não apagar os dados quando o disco estiver cheio. */
   async function pedirPersistencia() {
     try {
@@ -85,5 +104,5 @@
     return false;
   }
 
-  root.SBDB = { abrir, COLECOES, todos, gravar, apagar, todosProdutos, gravarProdutos, apagarProdutos, lerMeta, gravarMeta, pedirPersistencia };
+  root.SBDB = { abrir, COLECOES, todos, gravar, apagar, todosProdutos, gravarProdutos, apagarProdutos, lerMeta, gravarMeta, lerFoto, gravarFoto, apagarFoto, pedirPersistencia };
 })(globalThis);

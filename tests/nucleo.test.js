@@ -222,3 +222,36 @@ test("pacote formato 2 leva revendedores e lê o formato 1", () => {
   const f = S.fundirRegistros([{ id: "r", nome: "A", atualizadoEm: 5 }], [{ id: "r", nome: "B", atualizadoEm: 9 }]);
   assert.equal(f.produtos[0].nome, "B");
 });
+
+test("relatório: vendas no período e resumo por revendedor/produto", () => {
+  const movs = [
+    { tipo: "venda", revendedorId: "a", produtoId: "p1", nome: "Brinco", qtd: 2, total: 20, em: 100 },
+    { tipo: "venda", revendedorId: "b", produtoId: "p1", nome: "Brinco", qtd: 1, total: 10, em: 200 },
+    { tipo: "venda", revendedorId: "a", produtoId: "p2", nome: "Anel", qtd: 1, total: 50, em: 300 },
+    { tipo: "venda", revendedorId: "a", produtoId: "p2", nome: "Anel", qtd: 1, total: 50, em: 400, excluido: true },
+    { tipo: "envio", revendedorId: "a", produtoId: "p2", qtd: 5, em: 50 },
+  ];
+  const v = MAL.vendasNoPeriodo(movs, 150, 350);
+  assert.equal(v.length, 2);
+  const revs = { a: { nome: "Ana", comissao: 0.3 }, b: { nome: "Bia", comissao: 0.1 } };
+  const r = MAL.resumoVendas(MAL.vendasNoPeriodo(movs, null, null), (id) => revs[id]);
+  assert.equal(r.total, 80); assert.equal(r.pecas, 4);
+  assert.equal(Math.round(r.comissao * 100), 2200);   // 70*0,3 + 10*0,1
+  assert.equal(r.porRevendedor[0].nome, "Ana");
+  assert.equal(r.porProduto[0].nome, "Brinco");        // 3 peças
+  assert.equal(r.porProduto[0].pecas, 3);
+});
+
+test("relatório: desde quando as peças estão na maleta (saem as mais antigas primeiro)", () => {
+  const dia = 86400000;
+  const movs = [
+    { tipo: "envio", revendedorId: "a", produtoId: "p1", qtd: 2, em: 1 * dia },
+    { tipo: "envio", revendedorId: "a", produtoId: "p1", qtd: 3, em: 10 * dia },
+    { tipo: "venda", revendedorId: "a", produtoId: "p1", qtd: 3, em: 12 * dia },   // tira 2 do dia 1 e 1 do dia 10
+  ];
+  const revs = [{ id: "a", maleta: { p1: 2, p9: 1 } }, { id: "z", excluido: true, maleta: { p1: 4 } }];
+  const r = MAL.pecasNasMaletas(movs, revs);
+  assert.deepEqual(r.find((x) => x.produtoId === "p1"), { revendedorId: "a", produtoId: "p1", qtd: 2, desde: 10 * dia });
+  assert.deepEqual(r.find((x) => x.produtoId === "p9"), { revendedorId: "a", produtoId: "p9", qtd: 1, desde: null }); // sem histórico
+  assert.equal(r.length, 2);
+});

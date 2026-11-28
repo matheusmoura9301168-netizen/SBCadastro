@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.4.2";
+  const VERSAO = "2.5.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -42,6 +42,7 @@
     produtos: new Map(),     // id → produto (inclui lápides "excluido")
     calc: new Map(),         // id → resultado de calcularPreco
     busca: new Map(),        // id → texto normalizado para pesquisa
+    codigos: new Map(),      // cód. interno → ids dos produtos que o usam (para achar repetidos)
     visiveis: [],            // lista filtrada/ordenada que está na grade
     revendedores: new Map(), // id → revendedor (inclui lápides); revendedor.maleta = { produtoId: qtd }
     movimentos: new Map(),   // id → movimento (envio, devolução, venda, acerto) — imutáveis
@@ -54,10 +55,12 @@
     historico: [],
     vista: "produtos",
     gavetaId: null,
+    relPeriodo: "mes",       // período do relatório de vendas no Painel
+    relParadas: 30,          // dias para uma peça contar como parada na maleta
   };
 
   function configPadrao() {
-    return Object.assign({}, C.PADROES, { categorias: C.CATEGORIAS_PADRAO.slice(), atualizadoEm: 0, dispositivo: "" });
+    return Object.assign({}, C.PADROES, { categorias: C.CATEGORIAS_PADRAO.slice(), proximoCodigo: 0, atualizadoEm: 0, dispositivo: "" });
   }
 
   function salvarPrefs() { localStorage.setItem("sbcadastro.prefs", JSON.stringify(E.prefs)); }
@@ -78,7 +81,47 @@
     E.calc.set(p.id, C.calcularPreco(p, E.config));
     E.busca.set(p.id, semAcento([p.nome, p.codigo, p.codigo_fabri, p.codigo_red, p.observacao, p.tipo].join(" ")));
   }
-  function reindexarTudo() { E.calc.clear(); E.busca.clear(); for (const p of E.produtos.values()) if (!p.excluido) indexar(p); }
+  function reindexarTudo() { E.calc.clear(); E.busca.clear(); for (const p of E.produtos.values()) if (!p.excluido) indexar(p); contarCodigos(); }
+
+  /* ---------- códigos internos: repetidos e próximo livre ---------- */
+  const chaveCodigo = (c) => String(c ?? "").trim().toLowerCase();
+  function contarCodigos() {
+    E.codigos.clear();
+    for (const p of E.produtos.values()) {
+      if (p.excluido) continue;
+      const k = chaveCodigo(p.codigo);
+      if (!k) continue;
+      const l = E.codigos.get(k);
+      if (l) l.push(p.id); else E.codigos.set(k, [p.id]);
+    }
+  }
+  /** Outros produtos (vivos) com o mesmo código interno. */
+  function mesmoCodigo(p) {
+    const l = E.codigos.get(chaveCodigo(p.codigo));
+    return l && l.length > 1 ? l.filter((id) => id !== p.id).map((id) => E.produtos.get(id)).filter(Boolean) : [];
+  }
+  const codigoRepetido = (p) => { const l = E.codigos.get(chaveCodigo(p.codigo)); return !!(l && l.length > 1); };
+  /** Maior código interno só com números (para sugerir o próximo). */
+  function maiorCodigo() {
+    let max = 0;
+    for (const k of E.codigos.keys()) if (/^\d{1,9}$/.test(k)) max = Math.max(max, Number(k));
+    return max;
+  }
+  /** Próximo código livre: a partir do definido em Configurações (ou do maior + 1), saltando os já usados. */
+  function proximoCodigo(apartir) {
+    let n = Math.trunc(Number(apartir) || Number(E.config.proximoCodigo) || 0);
+    if (!(n > 0)) n = maiorCodigo() + 1;
+    while (E.codigos.has(String(n))) n++;
+    return n;
+  }
+  /** Reserva `qtd` códigos seguidos e guarda o seguinte na config partilhada. */
+  function reservarCodigos(qtd) {
+    const out = [];
+    let n = proximoCodigo();
+    for (let k = 0; k < qtd; k++) { out.push(String(n)); n = n + 1; while (E.codigos.has(String(n))) n++; }
+    salvarConfig({ proximoCodigo: n });
+    return out;
+  }
 
   const revVivos = () => [...E.revendedores.values()].filter((r) => !r.excluido);
   const precoDe = (id) => (E.calc.get(id) || {}).venda || 0;
@@ -257,6 +300,7 @@
       case "venda": return { texto: C.formatarEuro(valorCalc(p, "venda")), classe: "venda" };
       case "total": return { texto: C.formatarEuro(valorCalc(p, "total")), classe: "calc" };
       case "quantidade": return { texto: fmtInt.format(p.quantidade), classe: "estoque" };
+      case "codigo": if (p.codigo && codigoRepetido(p)) return { texto: p.codigo, classe: "dup", dica: "Código repetido: " + mesmoCodigo(p).map((o) => o.nome).join(" · ") }; break;
       case "maletas": { const n = E.emMaletas.get(p.id) || 0; return n ? { texto: fmtInt.format(n), classe: "em-maleta", dica: quemTem(p.id) } : { texto: "—", classe: "vazio-cel" }; }
     }
     const v = p[col.chave];
@@ -345,6 +389,12 @@
       $("#btn-desfazer").disabled = false;
       $("#btn-desfazer").title = `Desfazer: ${descricao} (Ctrl+Z)`;
     }
+    contarCodigos();
+    if (descricao !== "importar CSV") {
+      const rep = novos.filter((p) => !p.excluido && p.codigo && (!antes.get(p.id) || antes.get(p.id).codigo !== p.codigo) && codigoRepetido(p));
+      if (rep.length === 1) toast(`Atenção: o código ${rep[0].codigo} também está em “${mesmoCodigo(rep[0])[0].nome}”. Próximo livre: ${proximoCodigo()}.`, "erro");
+      else if (rep.length > 1) toast(`Atenção: ${rep.length} produtos ficaram com código interno repetido.`, "erro");
+    }
     novasCategorias(novos);
     if (refiltrar) aplicarFiltros();
     else { for (const p of novos) grade.atualizarProduto(p); atualizarTotais(); atualizarFx(); ListaMobile.redesenhar(); }
@@ -397,6 +447,7 @@
       if (fl && (!(p.lucro > fl[0] || (fl[0] === 0 && p.lucro >= 0)) || p.lucro > fl[1])) continue;
       if (F.estoque === "com" && !(p.quantidade > 0)) continue;
       if (F.estoque === "sem" && p.quantidade > 0) continue;
+      if (F.estoque === "dup" && !(p.codigo && codigoRepetido(p))) continue;
       if (termos.length) {
         const s = E.busca.get(p.id);
         if (!termos.every((t) => s.includes(t))) continue;
@@ -648,7 +699,7 @@
 
   async function novo() {
     irPara("produtos");
-    const p = produtoNovo();
+    const p = produtoNovo({ codigo: reservarCodigos(1)[0] });
     if (filtrosAtivos()) limparFiltros();
     await confirmarMudancas([p], "novo produto");
     grade.irPara(p.id, "nome", true);
@@ -658,9 +709,10 @@
     const ids = grade.selecionados();
     if (!ids.length) return toast("Selecione uma linha para duplicar.");
     const t = agora();
+    const cods = reservarCodigos(ids.length);
     const copias = ids.map((id, k) => {
       const o = E.produtos.get(id);
-      return Object.assign({}, o, { id: novoId(), nome: `${o.nome} (cópia)`, codigo: o.codigo ? `${o.codigo}-CP` : "", criadoEm: t + k });
+      return Object.assign({}, o, { id: novoId(), nome: `${o.nome} (cópia)`, codigo: cods[k], foto: "", criadoEm: t + k });
     });
     await confirmarMudancas(copias, ids.length > 1 ? `duplicar ${ids.length} linhas` : "duplicar linha");
     grade.irPara(copias[0].id, "nome");
@@ -1592,11 +1644,15 @@
       <div class="gav-topo"><div><h2>${esc(p.nome)}</h2><p>Criado ${esc(dataHora(p.criadoEm))} · alterado ${esc(quando(p.atualizadoEm))}</p></div>
         <button class="btn-ico" data-g="fechar" title="Fechar (Esc)">${ico("x")}</button></div>
       <div class="gav-corpo">
+        ${p.foto ? `<div class="g-foto" id="g-foto"><span class="carregando">A carregar foto…</span></div>
+          <div class="g-foto-acoes"><button class="btn pequeno" data-g="foto">${ico("foto")}<span>Trocar foto</span></button><button class="btn fantasma pequeno" data-g="sem-foto">${ico("lixo")}<span>Remover</span></button></div>`
+          : `<button class="g-foto-vazia" data-g="foto">${ico("foto")}<span>Adicionar foto</span></button>`}
         <div class="preco-destaque"><small>Preço de venda</small><div class="valor" id="g-venda">${esc(C.formatarEuro(c.venda))}</div><div id="g-comp">${htmlComposicao(c)}</div></div>
         <h3 class="titulo-sec">Identificação</h3>
         <div class="form">
           ${campo("nome", "Nome do produto", "", true)}
           ${campo("codigo", "Cód. interno")}${campo("codigo_fabri", "Cód. fabricante")}
+          ${p.codigo && codigoRepetido(p) ? `<div class="f largo nota-dup">${ico("alerta")} Código repetido — também em: ${mesmoCodigo(p).map((o) => esc(o.nome)).join(" · ")}. Próximo livre: <b>${proximoCodigo()}</b></div>` : ""}
           ${campo("codigo_red", "Código RED")}
           <label class="f"><span>Categoria</span><select data-campo="tipo">${E.config.categorias.concat(E.config.categorias.includes(p.tipo) ? [] : [p.tipo])
             .map((x) => `<option ${x === p.tipo ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
@@ -1627,9 +1683,113 @@
       });
     });
     $("[data-g=fechar]", g).onclick = fecharGaveta;
+    $("[data-g=foto]", g).onclick = () => Fotos.escolher(p.id);
+    if (p.foto) {
+      $("[data-g=sem-foto]", g).onclick = () => Fotos.remover(p.id);
+      Fotos.mostrar(p.foto, $("#g-foto", g));
+    }
     $("[data-g=duplicar]", g).onclick = () => { grade.irPara(p.id); duplicar().then(() => abrirGaveta(grade.idAtivo())); };
     $("[data-g=excluir]", g).onclick = () => { grade.irPara(p.id); excluirSelecionados(); };
   }
+
+  /* ========================================================================
+   * FOTOS DOS PRODUTOS — só aparecem na ficha do produto (gaveta).
+   * Ficheiro no Drive (pasta SBCadastro/Fotos) + cópia local no IndexedDB.
+   * ===================================================================== */
+  const Fotos = {
+    urls: new Map(),   // id → URL do objeto já carregado (memória desta sessão)
+    LADO: 1200,        // maior lado da foto guardada (px)
+
+    async obter(id) {
+      if (this.urls.has(id)) return this.urls.get(id);
+      let blob = await DB.lerFoto(id).catch(() => null);
+      if (!blob && Drive.temToken() && navigator.onLine) {
+        try { blob = await Drive.baixarFoto(id); DB.gravarFoto(id, blob).catch(() => {}); } catch (_) { blob = null; }
+      }
+      // foto enviada por outra conta (dados compartilhados): miniatura pública do Drive
+      const url = blob ? URL.createObjectURL(blob) : (navigator.onLine ? Drive.urlFotoPublica(id) : "");
+      if (url && blob) this.urls.set(id, url);
+      return url;
+    },
+
+    async mostrar(id, caixa) {
+      if (!caixa) return;
+      const url = await this.obter(id);
+      if (!caixa.isConnected || E.produtos.get(E.gavetaId)?.foto !== id) return;
+      if (!url) { caixa.innerHTML = `<span class="carregando">Foto indisponível sem internet</span>`; return; }
+      const img = new Image();
+      img.alt = "Foto do produto";
+      img.decoding = "async";
+      img.onload = () => { caixa.innerHTML = ""; caixa.appendChild(img); };
+      img.onerror = () => { caixa.innerHTML = `<span class="carregando">Não foi possível abrir a foto</span>`; };
+      img.onclick = () => abrirModal({ titulo: E.produtos.get(E.gavetaId)?.nome || "Foto", icone: "foto", largo: true,
+        corpoHtml: `<img class="foto-grande" src="${esc(img.src)}" alt="">`, botoes: [{ texto: "Fechar", classe: "fantasma", acao: () => {} }] });
+      img.src = url;
+    },
+
+    /** Reduz a foto (o telemóvel tira fotos de vários MB) para um JPEG leve. */
+    async reduzir(file) {
+      let fonte;
+      try { fonte = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+      catch (_) {
+        fonte = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Esse ficheiro não é uma imagem válida.")); i.src = URL.createObjectURL(file); });
+      }
+      const w0 = fonte.width, h0 = fonte.height, k = Math.min(1, this.LADO / Math.max(w0, h0));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(w0 * k); cv.height = Math.round(h0 * k);
+      const ctx = cv.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(fonte, 0, 0, cv.width, cv.height);
+      if (fonte.close) fonte.close();
+      return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error("Não foi possível processar a foto."))), "image/jpeg", 0.82));
+    },
+
+    async escolher(pid) {
+      if (!Drive.configurado()) return toast("Ligue o Google Drive (Configurações) para guardar fotos nos outros PCs.", "erro");
+      if (!navigator.onLine) return toast("Sem internet: a foto precisa de ir para o Drive.", "erro");
+      // o navegador só deixa abrir a janela de login (ou a de escolher ficheiro) logo a seguir a um clique
+      if (!Drive.temToken()) {
+        try { await Drive.conectar(true); toast("Ligado ao Google. Clique de novo em “Adicionar foto”.", "ok"); }
+        catch (err) { toast(err.message, "erro"); }
+        return;
+      }
+      const file = await escolherArquivo("image/*");
+      if (!file) return;
+      toast("A preparar a foto…");
+      try {
+        const blob = await this.reduzir(file);
+        const p0 = E.produtos.get(pid);
+        if (!p0) return;
+        const id = await Drive.enviarFoto(blob, (p0.codigo ? p0.codigo + " " : "") + p0.nome);
+        await DB.gravarFoto(id, blob).catch(() => {});
+        this.urls.set(id, URL.createObjectURL(blob));
+        const atual = E.produtos.get(pid), antiga = atual.foto;
+        await confirmarMudancas([Object.assign({}, atual, { foto: id })], "foto do produto", { refiltrar: false, semHistorico: true });
+        if (antiga) this.esquecer(antiga);
+        toast("Foto guardada", "ok");
+      } catch (err) {
+        console.warn("foto", err);
+        toast(err.message || String(err), "erro");
+      }
+    },
+
+    async remover(pid) {
+      const p = E.produtos.get(pid);
+      if (!p || !p.foto) return;
+      if (!(await confirmar({ titulo: "Remover foto", texto: `Remover a foto de <b>${esc(p.nome)}</b>?`, botao: "Remover", perigo: true }))) return;
+      const antiga = p.foto;
+      await confirmarMudancas([Object.assign({}, p, { foto: "" })], "remover foto", { refiltrar: false, semHistorico: true });
+      this.esquecer(antiga);
+    },
+
+    /** Apaga a cópia local e, se der, o ficheiro no Drive. */
+    esquecer(id) {
+      const u = this.urls.get(id);
+      if (u) { URL.revokeObjectURL(u); this.urls.delete(id); }
+      DB.apagarFoto(id).catch(() => {});
+      if (Drive.temToken()) Drive.apagarFoto(id);
+    },
+  };
 
   function previsaoGaveta(g) {
     let p = E.produtos.get(E.gavetaId);
@@ -1678,9 +1838,82 @@
         <div class="cartao vidro"><h3>Maletas dos revendedores <small>valor de venda</small></h3>
           <div class="lista-simples">${revs.length ? revs.slice(0, 10).map(({ r, t }) => `<div class="clicavel" data-abrir-rev="${esc(r.id)}"><span title="${esc(r.nome)}">${esc(r.nome)} <small>· ${fmtInt.format(t.pecas)} pçs</small></span><b>${esc(C.formatarEuro(t.valor))}</b></div>`).join("") : `<p class="nada">Nenhum revendedor cadastrado.</p>`}</div></div>
       </div>`;
+    $("#vista-painel").insertAdjacentHTML("beforeend", htmlVendas());
+    ligarVendas();
     $("#kpi-mal").onclick = () => irPara("revendedores");
     $$("[data-abrir-rev]").forEach((d) => d.onclick = () => { E.revSel = d.dataset.abrirRev; irPara("revendedores"); });
     $("#kpi-esg").onclick = () => { limparFiltros(); F.estoque = "sem"; $("#f-estoque").value = "sem"; irPara("produtos"); aplicarFiltros(); };
+  }
+
+  /* ---------- Painel: relatório de vendas ---------- */
+  const PERIODOS = [["mes", "Este mês"], ["passado", "Mês passado"], ["30", "30 dias"], ["ano", "Este ano"], ["tudo", "Tudo"]];
+  function intervaloPeriodo(k) {
+    const d = new Date(), ini = (a, m) => new Date(a, m, 1).getTime();
+    switch (k) {
+      case "mes": return [ini(d.getFullYear(), d.getMonth()), null];
+      case "passado": return [ini(d.getFullYear(), d.getMonth() - 1), ini(d.getFullYear(), d.getMonth())];
+      case "30": return [agora() - 30 * 86400000, null];
+      case "ano": return [ini(d.getFullYear(), 0), null];
+      default: return [null, null];
+    }
+  }
+  const revPorId = (id) => E.revendedores.get(id);
+  function vendasDoPeriodo() {
+    const [de, ate] = intervaloPeriodo(E.relPeriodo);
+    return M.vendasNoPeriodo([...E.movimentos.values()], de, ate).sort((a, b) => b.em - a.em);
+  }
+
+  function htmlVendas() {
+    const vendas = vendasDoPeriodo();
+    const r = M.resumoVendas(vendas, revPorId);
+    const limite = agora() - E.relParadas * 86400000;
+    const paradas = M.pecasNasMaletas([...E.movimentos.values()], revVivos())
+      .filter((x) => x.desde !== null && x.desde < limite).sort((a, b) => a.desde - b.desde);
+    const pecasParadas = paradas.reduce((s, x) => s + x.qtd, 0);
+    const dias = (t) => Math.floor((agora() - t) / 86400000);
+    const kpi = (rot, val, sub, icone, extra = "") => `<div class="kpi vidro ${extra}">${ico(icone)}<small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
+    const nada = (t) => `<p class="nada">${t}</p>`;
+    return `
+      <header class="topo sec-vendas"><div class="titulo"><h2>Vendas</h2><p>Vendas marcadas nas maletas dos revendedores</p></div>
+        <div class="grupo"><div class="segmentado" id="rel-periodo">${PERIODOS.map(([k, t]) => `<button data-p="${k}" class="${E.relPeriodo === k ? "ativo" : ""}">${t}</button>`).join("")}</div>
+        <button class="btn pequeno" id="rel-csv" ${vendas.length ? "" : "disabled"}>${ico("exportar")}<span>Exportar vendas</span></button></div></header>
+      <div class="kpis">
+        ${kpi("Vendido", esc(C.formatarEuro(r.total)), `${fmtInt.format(r.n)} registo(s)`, "painel", "ouro")}
+        ${kpi("Peças vendidas", fmtInt.format(r.pecas), `${r.porProduto.length} produto(s) diferentes`, "diamante")}
+        ${kpi("Comissões", esc(C.formatarEuro(r.comissao)), "pela comissão atual de cada revendedor", "pessoas")}
+        ${kpi("Fica para a loja", esc(C.formatarEuro(r.aReceber)), "vendido − comissões", "calc")}
+      </div>
+      <div class="painel-grade tres">
+        <div class="cartao vidro"><h3>Por revendedor</h3>
+          <div class="lista-simples">${r.porRevendedor.length ? r.porRevendedor.map((x) => `<div class="clicavel" data-abrir-rev="${esc(x.revendedorId)}"><span title="${esc(x.nome)}">${esc(x.nome)} <small>· ${fmtInt.format(x.pecas)} pçs</small></span><b>${esc(C.formatarEuro(x.total))}</b></div>`).join("") : nada("Nenhuma venda neste período.")}</div></div>
+        <div class="cartao vidro"><h3>Mais vendidos <small>peças</small></h3>
+          <div class="lista-simples">${r.porProduto.length ? r.porProduto.slice(0, 12).map((x) => `<div><span title="${esc(x.nome)}">${x.codigo ? `<small>${esc(x.codigo)}</small> ` : ""}${esc(x.nome)}</span><b>${fmtInt.format(x.pecas)} · ${esc(C.formatarEuro(x.total))}</b></div>`).join("") : nada("Nenhuma venda neste período.")}</div></div>
+        <div class="cartao vidro"><h3>Paradas nas maletas <small><select id="rel-dias" title="Há quanto tempo">${[15, 30, 60, 90, 180].map((n) => `<option value="${n}" ${E.relParadas === n ? "selected" : ""}>há + de ${n} dias</option>`).join("")}</select></small></h3>
+          <div class="lista-simples">${paradas.length ? paradas.slice(0, 40).map((x) => { const p = E.produtos.get(x.produtoId), rv = revPorId(x.revendedorId);
+            return `<div class="clicavel" data-abrir-rev="${esc(x.revendedorId)}"><span title="${esc(p ? p.nome : "Produto excluído")}">${esc(p ? p.nome : "Produto excluído")} <small>· ${esc(rv ? rv.nome : "")}${x.qtd > 1 ? ` · ${x.qtd} pçs` : ""}</small></span><b>${dias(x.desde)} dias</b></div>`; }).join("")
+            + (paradas.length > 40 ? `<p class="nada">e mais ${paradas.length - 40}…</p>` : "")
+            : nada(`Nenhuma peça há mais de ${E.relParadas} dias numa maleta.`)}</div>
+          ${pecasParadas ? `<p class="ajuda">${fmtInt.format(pecasParadas)} peça(s) paradas no total.</p>` : ""}</div>
+      </div>`;
+  }
+
+  function ligarVendas() {
+    const v = $("#vista-painel");
+    $$("#rel-periodo button", v).forEach((b) => b.onclick = () => { E.relPeriodo = b.dataset.p; desenharPainel(); });
+    $("#rel-dias", v).onchange = (e) => { E.relParadas = Number(e.target.value); desenharPainel(); };
+    $("#rel-csv", v).onclick = exportarVendas;
+  }
+
+  function exportarVendas() {
+    const d = ";", cel = (x) => { const s = String(x ?? ""); return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const num = (n) => String(C.arred(Number(n) || 0, 2)).replace(".", ",");
+    const linhas = [["data", "revendedor", "codigo", "produto", "quantidade", "preco_unitario_eur", "total_eur"].join(d)];
+    for (const m of vendasDoPeriodo()) {
+      const r = revPorId(m.revendedorId);
+      linhas.push([dataHora(m.em), r ? r.nome : "", m.codigo, m.nome, m.qtd, num(m.preco), num(m.total)].map(cel).join(d));
+    }
+    const nome = PERIODOS.find((p) => p[0] === E.relPeriodo)[1].toLowerCase().replace(/\s+/g, "-");
+    baixarArquivo(`vendas-${nome}-${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + linhas.join("\r\n"), "text/csv;charset=utf-8");
   }
 
   /* ========================================================================
@@ -1707,6 +1940,7 @@
             <label class="f"><span>Frete padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_transporte" data-t="num" value="${eur("custo_transporte")}"><em>€</em></span></label>
             <label class="f"><span>Embalagem padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_embalagem" data-t="num" value="${eur("custo_embalagem")}"><em>€</em></span></label>
             <label class="f"><span>IVA alfândega padrão</span><span class="sufixo"><input class="campo" data-cfg="iva_alfandega" data-t="num" value="${eur("iva_alfandega")}"><em>€</em></span></label>
+            <label class="f" title="Usado ao criar ou duplicar produtos. Códigos já usados são saltados. Deixe 0 para usar o maior código + 1."><span>Próximo código interno</span><input class="campo" data-cfg="proximoCodigo" data-t="int" value="${proximoCodigo()}"></label>
           </div>
           <div class="linha-acoes"><button class="btn" id="c-aplicar-padroes">${ico("camadas")}<span>Aplicar padrões aos produtos existentes…</span></button></div>
         </div>
@@ -1769,6 +2003,12 @@
         toast("Valor inválido.", "erro");
         inp.value = inp.dataset.t === "pct" ? numEdicao(E.config[k] * 100) : numEdicao(E.config[k]);
         return;
+      }
+      if (k === "proximoCodigo") {
+        await salvarConfig({ proximoCodigo: Math.trunc(val) });
+        const n = proximoCodigo();
+        inp.value = n;
+        return toast(n === Math.trunc(val) || !Math.trunc(val) ? `Próximo código: ${n}` : `Esse código já está em uso — o próximo livre é ${n}`, "ok");
       }
       await salvarConfig({ [k]: C.arred(val, 6) });
       if (k === "cotacao") { reindexarTudo(); aplicarFiltros(); toast(`Cotação atualizada: preços de ${fmtInt.format(E.calc.size)} produtos recalculados`, "ok"); }
@@ -1955,6 +2195,21 @@
         else if (document.visibilityState === "visible") this.tique();
       });
       if (Drive.temToken()) this.executar(false);
+      Drive.preparar();
+      // Renovação automática do login: o navegador só deixa pedir um token novo
+      // dentro de um clique, por isso aproveita o próximo clique do utilizador
+      // quando faltam menos de 5 minutos (ou já expirou). A janela da Google fecha sozinha.
+      let ultimaTentativa = 0;
+      document.addEventListener("click", (ev) => {
+        if (!navigator.onLine || this.emCurso || !Drive.precisaRenovar(5 * 60000)) return;
+        if (ev.target.closest && ev.target.closest("#c-sync, #sync-pill, #c-compartilhado, #c-sair")) return; // esses já pedem login
+        if (agora() - ultimaTentativa < 5 * 60000) return;
+        ultimaTentativa = agora();
+        const pedido = Drive.renovarSilencioso();
+        if (!pedido) return;
+        pedido.then(() => { window.focus(); this.executar(false); })
+          .catch(() => { if (!Drive.temToken()) this.definirEstado("login"); });
+      }, true);
     },
 
     marcarSujo() {
@@ -2151,8 +2406,15 @@
    * INÍCIO
    * ===================================================================== */
   async function iniciar() {
-    try { E.prefs = Object.assign({}, PREFS_PADRAO, JSON.parse(localStorage.getItem("sbcadastro.prefs") || "{}")); }
-    catch (_) { E.prefs = Object.assign({}, PREFS_PADRAO); }
+    let prefsGuardadas = {};
+    try { prefsGuardadas = JSON.parse(localStorage.getItem("sbcadastro.prefs") || "{}") || {}; } catch (_) { /* usa os padrões */ }
+    E.prefs = Object.assign({}, PREFS_PADRAO, prefsGuardadas);
+    if (prefsGuardadas.modoLeve === undefined) {
+      // 1.ª vez neste aparelho: o index.html já decidiu pelo hardware
+      E.prefs.modoLeve = document.documentElement.classList.contains("leve");
+      salvarPrefs();
+      if (E.prefs.modoLeve) setTimeout(() => toast("Modo leve ligado (aparelho com poucos recursos). Pode mudar em Configurações."), 1500);
+    }
     if (!E.prefs.clientId && window.SBCADASTRO_CLIENT_ID) E.prefs.clientId = window.SBCADASTRO_CLIENT_ID;
     E.dispositivo = localStorage.getItem("sbcadastro.dispositivo") || novoId();
     localStorage.setItem("sbcadastro.dispositivo", E.dispositivo);

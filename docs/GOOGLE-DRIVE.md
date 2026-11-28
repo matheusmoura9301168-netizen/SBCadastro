@@ -58,6 +58,7 @@ A partir daí:
 - **Receção:** as alterações dos outros PCs chegam a cada 3 minutos (configurável) e ao voltar à janela.
 - **Ctrl+S** sincroniza na hora.
 - **Backups no Drive:** é feita uma cópia por dia em `SBCadastro/Backups`, e o app guarda as últimas 30.
+- **Fotos:** ficam em `SBCadastro/Fotos`, com acesso de leitura por link, para as outras contas que usam os dados compartilhados também as verem. Cada PC guarda uma cópia local.
 
 ## Dar acesso a outras contas Google
 

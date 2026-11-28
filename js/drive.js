@@ -5,6 +5,7 @@
  *   SBCadastro/
  *     sbcadastro-dados.json          ← dados atuais (partilhado entre os PCs)
  *     Backups/sbcadastro-AAAA-MM-DD.json  ← 1 cópia por dia, guarda as últimas 30
+ *     Fotos/<produto>.jpg            ← fotos dos produtos (leitura por link, para as contas que partilham os dados)
  * Modo compartilhado: outra conta escolhe (no seletor da Google) o
  * sbcadastro-dados.json que o dono partilhou com ela; o app passa a ler e gravar
  * esse ficheiro. Os backups dessa conta vão para a pasta SBCadastro/Backups dela.
@@ -16,6 +17,7 @@
   const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
   const PASTA = "SBCadastro";
   const PASTA_BACKUP = "Backups";
+  const PASTA_FOTOS = "Fotos";
   const ARQUIVO = "sbcadastro-dados.json";
   const MANTER_BACKUPS = 30;
   const CHAVE_TOKEN = "sbcadastro.token";
@@ -62,6 +64,58 @@
   function configurado() { return !!clientId; }
   function temToken() { return !!lerToken(); }
 
+  const CHAVE_CONTA = "sbcadastro.conta";
+  const jaAutorizou = () => !!localStorage.getItem("sbcadastro.jaAutorizou");
+
+  /**
+   * Abre o pedido de token da Google. Tem de ser chamado de forma síncrona dentro
+   * de um clique (o navegador só deixa abrir a janela nesse caso) e com o GIS já
+   * carregado. `silencioso` = conta já autorizada: a janela fecha sozinha.
+   */
+  function pedirToken(silencioso) {
+    return new Promise((resolve, reject) => {
+      if (!tokenClient) {
+        tokenClient = root.google.accounts.oauth2.initTokenClient({ client_id: clientId, scope: SCOPE, callback: () => {} });
+      }
+      tokenClient.callback = (resp) => {
+        if (resp.error) {
+          const e = new Error(resp.error === "interaction_required" || resp.error === "login_required"
+            ? "A Google pediu para entrar de novo — clique em Sincronizar." : "Login Google recusado: " + resp.error);
+          e.precisaLogin = true;
+          return reject(e);
+        }
+        if (!root.google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPE)) {
+          return reject(new Error("É preciso autorizar o acesso ao Google Drive para sincronizar."));
+        }
+        const tok = { access_token: resp.access_token, expira: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
+        localStorage.setItem(CHAVE_TOKEN, JSON.stringify(tok));
+        localStorage.setItem("sbcadastro.jaAutorizou", "1");
+        resolve(tok.access_token);
+        if (!localStorage.getItem(CHAVE_CONTA)) lembrarConta();
+      };
+      tokenClient.error_callback = (err) => {
+        const e = new Error(
+          err && err.type === "popup_closed" ? "Janela de login fechada antes de terminar." :
+          err && err.type === "popup_failed_to_open" ? "O navegador bloqueou a janela de login. Permita pop-ups para este site." :
+          "Falha no login Google.");
+        e.precisaLogin = true;
+        reject(e);
+      };
+      const conta = localStorage.getItem(CHAVE_CONTA) || "";
+      const op = { prompt: silencioso ? "none" : (jaAutorizou() ? "" : "consent") };
+      if (conta) op.login_hint = conta;
+      tokenClient.requestAccessToken(op);
+    });
+  }
+
+  /** Guarda o e-mail da conta (para a renovação automática não perguntar a conta). */
+  async function lembrarConta() {
+    try {
+      const j = await (await pedido(`${API}/about?fields=user(emailAddress)`)).json();
+      if (j.user && j.user.emailAddress) localStorage.setItem(CHAVE_CONTA, j.user.emailAddress);
+    } catch (_) { /* não é essencial */ }
+  }
+
   /**
    * Obtém um token de acesso. `interativo` = foi um clique do utilizador
    * (o navegador só permite abrir a janela da Google nesse caso).
@@ -76,25 +130,28 @@
       throw e;
     }
     await carregarGIS();
-    return new Promise((resolve, reject) => {
-      if (!tokenClient) {
-        tokenClient = root.google.accounts.oauth2.initTokenClient({ client_id: clientId, scope: SCOPE, callback: () => {} });
-      }
-      tokenClient.callback = (resp) => {
-        if (resp.error) return reject(new Error("Login Google recusado: " + resp.error));
-        if (!root.google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPE)) {
-          return reject(new Error("É preciso autorizar o acesso ao Google Drive para sincronizar."));
-        }
-        const tok = { access_token: resp.access_token, expira: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
-        localStorage.setItem(CHAVE_TOKEN, JSON.stringify(tok));
-        resolve(tok.access_token);
-      };
-      tokenClient.error_callback = (err) => reject(new Error(
-        err && err.type === "popup_closed" ? "Janela de login fechada antes de terminar." :
-        err && err.type === "popup_failed_to_open" ? "O navegador bloqueou a janela de login. Permita pop-ups para este site." :
-        "Falha no login Google."));
-      tokenClient.requestAccessToken({ prompt: localStorage.getItem("sbcadastro.jaAutorizou") ? "" : "consent" });
-    }).then((tok) => { localStorage.setItem("sbcadastro.jaAutorizou", "1"); return tok; });
+    return pedirToken(false);
+  }
+
+  /** Falta pouco (ou já passou) para o login expirar, numa conta que já autorizou o app. */
+  function precisaRenovar(margemMs) {
+    if (!clientId || !jaAutorizou()) return false;
+    try {
+      const t = JSON.parse(localStorage.getItem(CHAVE_TOKEN) || "null");
+      return !t || !t.access_token || t.expira < Date.now() + margemMs;
+    } catch (_) { return true; }
+  }
+
+  /** Carrega o script da Google antes de ser preciso, para a renovação caber num clique. */
+  function preparar() { if (clientId && jaAutorizou()) carregarGIS().catch(() => {}); }
+
+  /**
+   * Renova o login sem perguntar nada. Chamar dentro de um clique.
+   * Devolve uma Promise, ou null se ainda não for possível (script por carregar).
+   */
+  function renovarSilencioso() {
+    if (!(root.google && root.google.accounts && root.google.accounts.oauth2)) { preparar(); return null; }
+    return pedirToken(true);
   }
 
   function desconectar() {
@@ -102,6 +159,7 @@
     localStorage.removeItem(CHAVE_TOKEN);
     localStorage.removeItem("sbcadastro.jaAutorizou");
     localStorage.removeItem(CHAVE_COMP);
+    localStorage.removeItem(CHAVE_CONTA);
     cacheIds = {};
     if (t && root.google && root.google.accounts) root.google.accounts.oauth2.revoke(t.access_token, () => {});
   }
@@ -296,6 +354,57 @@
     cacheIds = {};
   }
 
-  root.SBDrive = { configurar, configurado, temToken, conectar, desconectar, baixar, enviar, backupDiario,
-    compartilhado, escolherCompartilhado, desvincularCompartilhado };
+  /* ---------- fotos dos produtos ---------- */
+  async function garantirPastaFotos() {
+    await garantirPastas();
+    if (!cacheIds.fotos) {
+      const f = await procurar(PASTA_FOTOS, cacheIds.pasta, true);
+      cacheIds.fotos = f ? f.id : await criarPasta(PASTA_FOTOS, cacheIds.pasta);
+    }
+    return cacheIds.fotos;
+  }
+
+  /** Envia uma foto (JPEG). Fica legível por quem tiver o link, para as outras contas que usam os dados a verem. Devolve o id. */
+  async function enviarFoto(blob, nome) {
+    const pasta = await garantirPastaFotos();
+    const limite = "sbfoto" + Math.random().toString(36).slice(2);
+    const meta = { name: (nome || "foto") + ".jpg", parents: [pasta], mimeType: "image/jpeg" };
+    const corpo = new Blob([
+      `--${limite}
+Content-Type: application/json; charset=UTF-8
+
+${JSON.stringify(meta)}
+--${limite}
+Content-Type: image/jpeg
+
+`,
+      blob, `
+--${limite}--`]);
+    const r = await pedido(`${UPLOAD}/files?uploadType=multipart&fields=id`, {
+      method: "POST", headers: { "Content-Type": `multipart/related; boundary=${limite}` }, body: corpo,
+    });
+    const id = (await r.json()).id;
+    try {
+      await pedido(`${API}/files/${id}/permissions?fields=id`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: "reader", type: "anyone" }),
+      });
+    } catch (err) { console.warn("foto sem link público", err); }
+    return id;
+  }
+
+  /** Baixa uma foto que este app consegue ler (as criadas por esta conta). */
+  async function baixarFoto(id) {
+    const r = await pedido(`${API}/files/${id}?alt=media&supportsAllDrives=true`);
+    return r.blob();
+  }
+
+  /** Endereço público da miniatura (para fotos criadas por outra conta). */
+  const urlFotoPublica = (id, largura = 1000) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${largura}`;
+
+  async function apagarFoto(id) {
+    try { await pedido(`${API}/files/${id}`, { method: "DELETE" }); } catch (err) { console.warn("apagar foto", err); }
+  }
+
+  root.SBDrive = { configurar, configurado, temToken, conectar, desconectar, precisaRenovar, preparar, renovarSilencioso, baixar, enviar, backupDiario,
+    compartilhado, escolherCompartilhado, desvincularCompartilhado, enviarFoto, baixarFoto, urlFotoPublica, apagarFoto };
 })(globalThis);
