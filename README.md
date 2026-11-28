@@ -1,0 +1,92 @@
+# DuoTec · Joalharia
+
+Gestão e precificação de joalharia. App web instalável (PWA), sem servidor e sem custos,
+que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
+
+## Destaques
+
+- **Rápido com muitos produtos.** A tabela é virtualizada: desenha só as ~30 linhas visíveis.
+  Medido com 10 000 produtos: filtrar e ordenar leva cerca de 2 ms, e a rolagem fica a 60 fps.
+- **Edição estilo Excel.** Barra `fx` com fórmulas (`= 30 + 15`), Enter/Tab/setas, digitar para editar,
+  Ctrl+C/Ctrl+V (inclui colar uma coluna vinda do Excel), Ctrl+Z para desfazer.
+- **Fórmula mantida, valores personalizáveis.** Cotação, comissão, lucro, IVA, frete, embalagem e alfândega
+  têm um padrão em Configurações, podem ser alterados por produto e podem ser ajustados em lote.
+- **Visual.** Preto & dourado ou branco & dourado, com painéis de vidro desfocado. O **modo leve** desliga os efeitos em PCs fracos.
+- **Funciona offline.** Os dados ficam no navegador (IndexedDB). O Drive é só para sincronizar e fazer backup.
+
+## Fórmula
+
+```
+Custo (€) = Valor (R$) ÷ Cotação
+Venda (€) = Custo × (1 + Comissão + Lucro + IVA) + Frete + Embalagem + IVA Alfândega
+```
+
+## Atalhos
+
+| Tecla | Ação |
+|---|---|
+| Enter / F2 / digitar | Editar célula |
+| Tab, setas, PgUp/PgDn, Home/End | Navegar |
+| Shift/Ctrl + clique, Ctrl+A | Selecionar várias linhas |
+| Alt+N | Novo produto |
+| Ctrl+D | Duplicar |
+| Delete | Excluir |
+| Ctrl+Z | Desfazer |
+| Ctrl+H | Localizar e substituir |
+| Ctrl+F | Pesquisar |
+| Ctrl+S | Sincronizar agora |
+| Alt+1 / 2 / 3 | Produtos / Painel / Configurações |
+
+## Executar localmente
+
+Não há passo de build. Basta servir a pasta:
+
+```powershell
+python -m http.server 5173 --bind 127.0.0.1
+```
+
+Depois abra <http://localhost:5173>. Também abre com duplo-clique no `index.html`, mas assim o login do Google não funciona.
+
+## Testes
+
+```powershell
+node --test tests/nucleo.test.js
+```
+
+Cobrem o motor de cálculo, as fórmulas, a importação do CSV antigo, a exportação/importação CSV e a fusão entre PCs.
+O teste do CSV antigo precisa do backup em `../Backup/`, que não está neste repositório.
+
+## Publicar (grátis)
+
+O site é estático: qualquer hospedagem de ficheiros serve. Opções sem custo:
+
+- **Cloudflare Pages** ou **Netlify:** ligue o repositório (pode continuar **privado**). Comando de build: nenhum. Pasta de saída: `/`.
+- **GitHub Pages:** grátis só com o repositório **público**. O código não tem segredos; os dados nunca vão para o GitHub.
+
+Ao publicar uma versão nova, aumente `VERSAO` em `sw.js` para os PCs receberem a atualização.
+
+Para ligar o Google Drive, veja **[docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md)**.
+
+## Estrutura
+
+| Ficheiro | Função |
+|---|---|
+| `index.html`, `css/app.css` | Interface e temas |
+| `js/calc.js` | Fórmula de preço e leitura de números, percentagens e expressões (sem `eval`) |
+| `js/csv.js` | Importar (inclui o CSV do sistema Python antigo) e exportar CSV |
+| `js/grid.js` | Tabela virtualizada estilo Excel |
+| `js/db.js` | Armazenamento local (IndexedDB) |
+| `js/sync-core.js` | Fusão entre PCs: vence a alteração mais recente; exclusões propagam-se |
+| `js/drive.js` | Google Drive REST v3 + login Google Identity Services (permissão `drive.file`) |
+| `js/app.js` | Estado, ações, painel, configurações e orquestração da sincronização |
+| `js/config.js` | ID do cliente OAuth (público) |
+| `sw.js`, `manifest.webmanifest` | App instalável e offline |
+
+## Como a sincronização resolve conflitos
+
+Cada produto guarda `atualizadoEm`. Ao sincronizar, o app baixa `duotec-dados.json` do Drive e funde por produto,
+ficando com a versão mais recente. Depois envia o resultado se houver novidades. As exclusões ficam como "lápides" durante 180 dias,
+para que um PC desatualizado não ressuscite um produto apagado.
+
+Uma edição local vence sempre a versão em que se baseou, mesmo que o relógio de outro PC esteja adiantado.
+Se dois PCs alterarem **o mesmo produto** quase ao mesmo tempo, fica a última alteração.

@@ -1,0 +1,1490 @@
+/* =============================================================================
+ * DuoTec — Aplicação (estado, tabela, ações, painel, configurações, sync).
+ * ========================================================================== */
+(function () {
+  "use strict";
+  const C = window.DuoCalc, CSV = window.DuoCSV, SC = window.DuoSyncCore, DB = window.DuoDB, Drive = window.DuoDrive;
+  const VERSAO = "2.0.0";
+
+  /* ========================================================================
+   * UTILITÁRIOS
+   * ===================================================================== */
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const ico = (n) => `<svg><use href="#i-${n}"/></svg>`;
+  const agora = () => Date.now();
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+  const semAcento = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const colator = new Intl.Collator("pt", { sensitivity: "base", numeric: true });
+  const fmtInt = new Intl.NumberFormat("pt-PT");
+  const numEdicao = (n, casas = 4) => String(C.arred(Number(n) || 0, casas)).replace(".", ",");
+  const hora = (t) => new Date(t).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" });
+  const dataHora = (t) => new Date(t).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  function novoId() {
+    const a = new Uint8Array(8); crypto.getRandomValues(a);
+    return agora().toString(36) + [...a].map((b) => b.toString(36).padStart(2, "0")).join("").slice(0, 10);
+  }
+  function quando(t) {
+    if (!t) return "nunca";
+    const s = Math.round((agora() - t) / 1000);
+    if (s < 45) return "agora mesmo";
+    if (s < 3600) return `há ${Math.round(s / 60)} min`;
+    if (s < 86400) return `às ${hora(t)}`;
+    return dataHora(t);
+  }
+
+  /* ========================================================================
+   * ESTADO
+   * ===================================================================== */
+  const PREFS_PADRAO = { tema: "escuro", modoLeve: false, colunas: {}, intervalo: 3, clientId: "", nomeDispositivo: "", ordem: null };
+  const E = {
+    produtos: new Map(),     // id → produto (inclui lápides "excluido")
+    calc: new Map(),         // id → resultado de calcularPreco
+    busca: new Map(),        // id → texto normalizado para pesquisa
+    visiveis: [],            // lista filtrada/ordenada que está na grade
+    config: null,            // partilhada entre PCs (vai para o Drive)
+    prefs: null,             // só deste PC
+    dispositivo: "",
+    historico: [],
+    vista: "produtos",
+    gavetaId: null,
+  };
+
+  function configPadrao() {
+    return Object.assign({}, C.PADROES, { categorias: C.CATEGORIAS_PADRAO.slice(), atualizadoEm: 0, dispositivo: "" });
+  }
+
+  function salvarPrefs() { localStorage.setItem("duotec.prefs", JSON.stringify(E.prefs)); }
+
+  async function salvarConfig(mudancas) {
+    E.config = Object.assign({}, E.config, mudancas, { atualizadoEm: agora(), dispositivo: E.dispositivo });
+    await DB.gravarMeta("config", E.config);
+    Sync.marcarSujo();
+  }
+
+  function vivos() {
+    const out = [];
+    for (const p of E.produtos.values()) if (!p.excluido) out.push(p);
+    return out;
+  }
+
+  function indexar(p) {
+    E.calc.set(p.id, C.calcularPreco(p, E.config));
+    E.busca.set(p.id, semAcento([p.nome, p.codigo, p.codigo_fabri, p.codigo_red, p.observacao, p.tipo].join(" ")));
+  }
+  function reindexarTudo() { E.calc.clear(); E.busca.clear(); for (const p of E.produtos.values()) if (!p.excluido) indexar(p); }
+
+  /* ========================================================================
+   * TOASTS E JANELAS
+   * ===================================================================== */
+  function toast(msg, tipo = "", acao) {
+    const t = document.createElement("div");
+    t.className = "toast " + tipo;
+    t.innerHTML = ico(tipo === "erro" ? "alerta" : tipo === "ok" ? "check" : "diamante") + `<span>${esc(msg)}</span>`;
+    if (acao) {
+      const b = document.createElement("button");
+      b.textContent = acao.texto;
+      b.onclick = () => { acao.fn(); fechar(); };
+      t.appendChild(b);
+    }
+    $("#toasts").appendChild(t);
+    const fechar = () => { t.classList.add("sai"); setTimeout(() => t.remove(), 220); };
+    setTimeout(fechar, acao ? 6000 : tipo === "erro" ? 6000 : 2800);
+  }
+
+  let modalAberto = null;
+  /** corpoHtml deve ser montado com esc() em qualquer valor dinâmico. */
+  function abrirModal({ titulo, icone = "diamante", perigo = false, corpoHtml, botoes = [], largo = false, aoAbrir }) {
+    fecharModal();
+    const fundo = $("#modal-fundo");
+    fundo.innerHTML = `
+      <div class="modal vidro forte${largo ? " largo" : ""}" role="dialog" aria-modal="true" aria-label="${esc(titulo)}">
+        <div class="modal-topo"><span class="ico${perigo ? " perigo" : ""}">${ico(icone)}</span><h2>${esc(titulo)}</h2>
+          <button class="btn-ico" data-fechar title="Fechar (Esc)">${ico("x")}</button></div>
+        <div class="modal-corpo">${corpoHtml}</div>
+        <div class="modal-rodape"></div>
+      </div>`;
+    const el = $(".modal", fundo);
+    const rodape = $(".modal-rodape", el);
+    for (const b of botoes) {
+      const btn = document.createElement("button");
+      btn.className = "btn " + (b.classe || "");
+      btn.textContent = b.texto;
+      btn.onclick = async () => {
+        if (!b.acao) return fecharModal();
+        btn.disabled = true;
+        try { const r = await b.acao(el); if (r !== false) fecharModal(); }
+        catch (err) { toast(err.message || String(err), "erro"); }
+        finally { btn.disabled = false; }
+      };
+      rodape.appendChild(btn);
+    }
+    $("[data-fechar]", el).onclick = fecharModal;
+    fundo.onmousedown = (e) => { if (e.target === fundo) fecharModal(); };
+    fundo.hidden = false;
+    modalAberto = el;
+    if (aoAbrir) aoAbrir(el);
+    const primeiro = $("input:not([type=checkbox]):not([type=radio]), select, textarea", el);
+    (primeiro || $(".btn.ouro", el) || el).focus();
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.tagName === "INPUT") {
+        const principal = $(".modal-rodape .btn.ouro, .modal-rodape .btn.perigo", el);
+        if (principal) { e.preventDefault(); principal.click(); }
+      }
+    });
+    return el;
+  }
+  function fecharModal() {
+    const fundo = $("#modal-fundo");
+    if (!fundo || fundo.hidden) return;
+    fundo.hidden = true; fundo.innerHTML = ""; modalAberto = null;
+    if (E.vista === "produtos") grade.focar();
+  }
+  function confirmar({ titulo, texto, botao = "Confirmar", perigo = false, icone }) {
+    return new Promise((res) => {
+      abrirModal({
+        titulo, perigo, icone: icone || (perigo ? "alerta" : "diamante"), corpoHtml: `<p>${texto}</p>`,
+        botoes: [
+          { texto: "Cancelar", classe: "fantasma", acao: () => { res(false); } },
+          { texto: botao, classe: perigo ? "perigo" : "ouro", acao: () => { res(true); } },
+        ],
+      });
+      const f = $("#modal-fundo");
+      const obs = new MutationObserver(() => { if (f.hidden) { obs.disconnect(); res(false); } });
+      obs.observe(f, { attributes: true, attributeFilter: ["hidden"] });
+    });
+  }
+
+  function baixarArquivo(nome, conteudo, tipo) {
+    const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: nome });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function escolherArquivo(accept) {
+    return new Promise((res) => {
+      const inp = $("#arquivo");
+      inp.value = ""; inp.accept = accept;
+      inp.onchange = () => res(inp.files[0] || null);
+      inp.click();
+    });
+  }
+
+  async function lerTexto(file) {
+    const ler = (enc) => new Promise((ok, erro) => {
+      const fr = new FileReader();
+      fr.onload = () => ok(fr.result); fr.onerror = () => erro(fr.error);
+      fr.readAsText(file, enc);
+    });
+    const t = await ler("utf-8");
+    return (t.match(/�/g) || []).length > 2 ? ler("windows-1252") : t;
+  }
+
+  /* ========================================================================
+   * COLUNAS DA TABELA
+   * ===================================================================== */
+  const COLUNAS = [
+    { chave: "_n", titulo: "#", larg: 66, alin: "c", editavel: false, ordenavel: false, fixa: true },
+    { chave: "codigo", titulo: "Cód. interno", larg: 112, alin: "c", editavel: true, tipo: "texto" },
+    { chave: "codigo_fabri", titulo: "Cód. fabr.", larg: 112, alin: "c", editavel: true, tipo: "texto" },
+    { chave: "codigo_red", titulo: "Código RED", larg: 110, alin: "c", editavel: true, tipo: "texto" },
+    { chave: "nome", titulo: "Nome do produto", larg: 270, alin: "", editavel: true, tipo: "texto", fixa: true },
+    { chave: "tipo", titulo: "Categoria", larg: 132, alin: "c", editavel: true, tipo: "opcao", opcoes: () => E.config.categorias },
+    { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
+    { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
+    { chave: "comissao", titulo: "Comissão", larg: 98, alin: "c", editavel: true, tipo: "pct" },
+    { chave: "lucro", titulo: "Lucro", larg: 86, alin: "c", editavel: true, tipo: "pct" },
+    { chave: "iva", titulo: "IVA", larg: 80, alin: "c", editavel: true, tipo: "pct" },
+    { chave: "custo_transporte", titulo: "Frete (€)", larg: 98, alin: "d", editavel: true, tipo: "euro" },
+    { chave: "custo_embalagem", titulo: "Emb. (€)", larg: 92, alin: "d", editavel: true, tipo: "euro" },
+    { chave: "iva_alfandega", titulo: "Alfândega (€)", larg: 118, alin: "d", editavel: true, tipo: "euro", oculta: true },
+    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + comissão + lucro + IVA) + frete + embalagem + alfândega" },
+    { chave: "quantidade", titulo: "Estoque", larg: 86, alin: "c", editavel: true, tipo: "int" },
+    { chave: "total", titulo: "Total (€)", larg: 116, alin: "d", editavel: false, calc: true, oculta: true, dica: "Preço de venda × estoque" },
+    { chave: "observacao", titulo: "Observações", larg: 240, alin: "", editavel: true, tipo: "texto" },
+  ];
+  const colunaVisivel = (c) => c.fixa || (E.prefs.colunas[c.chave] ?? !c.oculta);
+  const colunasVisiveis = () => COLUNAS.filter(colunaVisivel);
+
+  function valorCalc(p, chave) {
+    const c = E.calc.get(p.id);
+    if (!c) return 0;
+    if (chave === "custo") return c.custo;
+    if (chave === "venda") return c.venda;
+    if (chave === "total") return c.venda * (p.quantidade || 0);
+    return 0;
+  }
+
+  const ABRIR_HTML = `<button class="btn-abrir" tabindex="-1" title="Abrir detalhes">${ico("abrir")}</button>`;
+  function formatarCelula(p, col, i) {
+    switch (col.chave) {
+      case "_n": return { html: `<span>${i + 1}</span>${ABRIR_HTML}`, classe: "num-linha" };
+      case "custo": return { texto: C.formatarEuro(valorCalc(p, "custo")), classe: "calc" };
+      case "venda": return { texto: C.formatarEuro(valorCalc(p, "venda")), classe: "venda" };
+      case "total": return { texto: C.formatarEuro(valorCalc(p, "total")), classe: "calc" };
+      case "quantidade": return { texto: fmtInt.format(p.quantidade), classe: "estoque" };
+    }
+    const v = p[col.chave];
+    switch (col.tipo) {
+      case "real": return { texto: C.formatarReal(v) };
+      case "euro": return { texto: C.formatarEuro(v) };
+      case "pct": return { texto: C.formatarPct(v) };
+      default:
+        if (v === "" || v === null || v === undefined) return { texto: "—", classe: "vazio-cel" };
+        return { texto: String(v), dica: col.chave === "nome" || col.chave === "observacao" ? String(v) : "" };
+    }
+  }
+
+  function valorEdicao(p, col) {
+    const v = p[col.chave];
+    switch (col.tipo) {
+      case "pct": return numEdicao(v * 100);
+      case "real": case "euro": return numEdicao(v);
+      case "int": return String(v ?? 0);
+      default: return String(v ?? "");
+    }
+  }
+
+  function valorCopia(p, col) {
+    if (col.chave === "_n") return "";
+    if (col.calc) return numEdicao(valorCalc(p, col.chave), 2);
+    if (col.tipo === "pct") return numEdicao(p[col.chave] * 100) + "%";
+    return valorEdicao(p, col);
+  }
+
+  /**
+   * Aplica um valor digitado a um campo. Devolve o produto novo,
+   * null se nada mudou, ou lança erro se o valor for inválido.
+   */
+  function aplicarValor(p, chave, bruto) {
+    const col = COLUNAS.find((c) => c.chave === chave);
+    if (!col || !col.editavel) return null;
+    const txt = String(bruto ?? "").trim();
+    let v;
+    switch (col.tipo) {
+      case "pct":
+        v = C.parsePercentagem(txt, NaN);
+        if (!Number.isFinite(v)) throw new Error(`"${txt}" não é uma percentagem válida.`);
+        v = C.arred(v, 6);
+        break;
+      case "real": case "euro":
+        v = txt === "" ? 0 : C.avaliarExpressao(txt, NaN);
+        if (!Number.isFinite(v)) throw new Error(`"${txt}" não é um valor válido.`);
+        v = C.arred(v, 4);
+        break;
+      case "int":
+        v = txt === "" ? 0 : C.avaliarExpressao(txt, NaN);
+        if (!Number.isFinite(v)) throw new Error(`"${txt}" não é uma quantidade válida.`);
+        v = Math.trunc(v);
+        break;
+      case "opcao":
+        v = txt || "Outro";
+        break;
+      default:
+        v = chave === "nome" ? (txt || "Sem nome") : txt;
+    }
+    if (p[chave] === v) return null;
+    return Object.assign({}, p, { [chave]: v });
+  }
+
+  /* ========================================================================
+   * GRAVAÇÃO, HISTÓRICO (Ctrl+Z)
+   * ===================================================================== */
+  async function confirmarMudancas(novos, descricao, { refiltrar = true, semHistorico = false } = {}) {
+    if (!novos.length) return;
+    const t = agora();
+    const antes = new Map();
+    for (const p of novos) {
+      const anterior = E.produtos.get(p.id) || null;
+      antes.set(p.id, anterior);
+      // uma edição local vence sempre a versão em que se baseou,
+      // mesmo que o relógio de outro PC esteja adiantado
+      p.atualizadoEm = Math.max(t, anterior ? (Number(anterior.atualizadoEm) || 0) + 1 : 0);
+      p.dispositivo = E.dispositivo;
+      E.produtos.set(p.id, p);
+      if (p.excluido) { E.calc.delete(p.id); E.busca.delete(p.id); } else indexar(p);
+    }
+    if (!semHistorico) {
+      E.historico.push({ descricao, antes });
+      if (E.historico.length > 60) E.historico.shift();
+      $("#btn-desfazer").disabled = false;
+      $("#btn-desfazer").title = `Desfazer: ${descricao} (Ctrl+Z)`;
+    }
+    novasCategorias(novos);
+    if (refiltrar) aplicarFiltros();
+    else { for (const p of novos) grade.atualizarProduto(p); atualizarTotais(); atualizarFx(); }
+    if (E.gavetaId && antes.has(E.gavetaId)) desenharGaveta();
+    try { await DB.gravarProdutos(novos); }
+    catch (err) { toast("Falha ao gravar no PC: " + err.message, "erro"); }
+    Sync.marcarSujo();
+  }
+
+  function novasCategorias(lista) {
+    const atuais = new Set(E.config.categorias);
+    const novas = [];
+    for (const p of lista) if (!p.excluido && p.tipo && !atuais.has(p.tipo)) { atuais.add(p.tipo); novas.push(p.tipo); }
+    if (novas.length) { salvarConfig({ categorias: [...E.config.categorias, ...novas] }); montarFiltroCategorias(); }
+  }
+
+  async function desfazer() {
+    const h = E.historico.pop();
+    if (!h) return;
+    const restaurar = [];
+    for (const [id, antes] of h.antes) {
+      if (antes) restaurar.push(Object.assign({}, antes));
+      else { const atual = E.produtos.get(id); if (atual) restaurar.push(Object.assign({}, atual, { excluido: true })); }
+    }
+    await confirmarMudancas(restaurar, "", { semHistorico: true });
+    $("#btn-desfazer").disabled = !E.historico.length;
+    $("#btn-desfazer").title = E.historico.length ? `Desfazer: ${E.historico[E.historico.length - 1].descricao} (Ctrl+Z)` : "Desfazer (Ctrl+Z)";
+    toast(`Desfeito: ${h.descricao}`, "ok");
+  }
+
+  /* ========================================================================
+   * FILTROS, ORDENAÇÃO, TOTAIS
+   * ===================================================================== */
+  const F = { busca: "", cat: "", preco: "", lucro: "", estoque: "" };
+
+  function faixa(txt) {
+    if (!txt) return null;
+    const [a, b] = txt.split("-");
+    return [a === "" ? -Infinity : Number(a), b === "" || b === undefined ? Infinity : Number(b)];
+  }
+
+  function aplicarFiltros() {
+    const termos = semAcento(F.busca).split(/\s+/).filter(Boolean);
+    const fp = faixa(F.preco), fl = faixa(F.lucro);
+    const lista = [];
+    for (const p of E.produtos.values()) {
+      if (p.excluido) continue;
+      if (F.cat && p.tipo !== F.cat) continue;
+      if (fp) { const v = E.calc.get(p.id).venda; if (!(v > fp[0] || (fp[0] === 0 && v >= 0)) || v > fp[1]) continue; }
+      if (fl && (!(p.lucro > fl[0] || (fl[0] === 0 && p.lucro >= 0)) || p.lucro > fl[1])) continue;
+      if (F.estoque === "com" && !(p.quantidade > 0)) continue;
+      if (F.estoque === "sem" && p.quantidade > 0) continue;
+      if (termos.length) {
+        const s = E.busca.get(p.id);
+        if (!termos.every((t) => s.includes(t))) continue;
+      }
+      lista.push(p);
+    }
+    ordenar(lista);
+    E.visiveis = lista;
+    grade.definirDados(lista);
+    $("#vazio").hidden = lista.length > 0;
+    if (!lista.length) {
+      const algum = E.produtos.size && vivos().length;
+      $("#vazio h2").textContent = algum ? "Nenhum produto encontrado" : "Nenhum produto por aqui";
+      $("#vazio-txt").textContent = algum ? "Ajuste a pesquisa ou limpe os filtros." : "Crie o primeiro produto ou importe um CSV.";
+    }
+    for (const [id, chave] of [["#f-cat", "cat"], ["#f-preco", "preco"], ["#f-lucro", "lucro"], ["#f-estoque", "estoque"]]) {
+      $(id).classList.toggle("filtrado", !!F[chave]);
+    }
+    atualizarTotais();
+  }
+
+  function ordenar(lista) {
+    const o = E.prefs.ordem;
+    if (!o || !o.chave) { lista.sort((a, b) => b.criadoEm - a.criadoEm); return; }
+    const col = COLUNAS.find((c) => c.chave === o.chave);
+    const dir = o.desc ? -1 : 1;
+    let chaveFn;
+    if (col && col.calc) chaveFn = (p) => valorCalc(p, o.chave);
+    else chaveFn = (p) => p[o.chave];
+    const texto = col && (col.tipo === "texto" || col.tipo === "opcao");
+    lista.sort((a, b) => {
+      const va = chaveFn(a), vb = chaveFn(b);
+      const r = texto ? colator.compare(va || "", vb || "") : (va || 0) - (vb || 0);
+      return r !== 0 ? r * dir : b.criadoEm - a.criadoEm;
+    });
+  }
+
+  function alternarOrdem(chave) {
+    const o = E.prefs.ordem;
+    if (!o || o.chave !== chave) E.prefs.ordem = { chave, desc: false };
+    else if (!o.desc) E.prefs.ordem = { chave, desc: true };
+    else E.prefs.ordem = null;
+    salvarPrefs();
+    grade.definirOrdem(E.prefs.ordem && E.prefs.ordem.chave, E.prefs.ordem && E.prefs.ordem.desc);
+    aplicarFiltros();
+  }
+
+  function atualizarTotais() {
+    const l = E.visiveis;
+    let soma = 0, min = Infinity, max = -Infinity, pecas = 0, total = 0, esg = 0;
+    for (const p of l) {
+      const v = E.calc.get(p.id).venda;
+      soma += v; if (v < min) min = v; if (v > max) max = v;
+      const q = p.quantidade > 0 ? p.quantidade : 0;
+      pecas += q; total += v * q; if (!(p.quantidade > 0)) esg++;
+    }
+    const n = l.length;
+    const tot = (r, v) => `<div class="tot"><small>${r}</small><b>${v}</b></div>`;
+    $("#totais").innerHTML = [
+      tot("Linhas", fmtInt.format(n) + (E.grade && grade.selecao.size ? ` · ${fmtInt.format(grade.selecao.size)} selec.` : "")),
+      tot("Peças", fmtInt.format(pecas)),
+      tot("Esgotados", fmtInt.format(esg)),
+      tot("Média", C.formatarEuro(n ? soma / n : 0)),
+      tot("Mín.", C.formatarEuro(n ? min : 0)),
+      tot("Máx.", C.formatarEuro(n ? max : 0)),
+      tot("Valor do estoque", C.formatarEuro(total)),
+    ].join("");
+    const totalVivos = E.calc.size;
+    $("#sub-produtos").textContent = n === totalVivos
+      ? `${fmtInt.format(totalVivos)} produtos cadastrados`
+      : `${fmtInt.format(n)} de ${fmtInt.format(totalVivos)} produtos (filtrado)`;
+  }
+
+  function montarFiltroCategorias() {
+    const sel = $("#f-cat");
+    const atual = F.cat;
+    sel.innerHTML = `<option value="">Todas as categorias</option>` +
+      E.config.categorias.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    sel.value = E.config.categorias.includes(atual) ? atual : "";
+    F.cat = sel.value;
+  }
+
+  function limparFiltros() {
+    Object.assign(F, { busca: "", cat: "", preco: "", lucro: "", estoque: "" });
+    $("#busca").value = ""; $("#f-cat").value = ""; $("#f-preco").value = ""; $("#f-lucro").value = ""; $("#f-estoque").value = "";
+    aplicarFiltros();
+  }
+  const filtrosAtivos = () => !!(F.busca || F.cat || F.preco || F.lucro || F.estoque);
+
+  /* ========================================================================
+   * GRADE + BARRA fx
+   * ===================================================================== */
+  let grade;
+  function criarGrade() {
+    grade = new window.DuoGrid($("#grade"), {
+      formatar: formatarCelula,
+      valorEdicao,
+      valorCopia,
+      classeLinha: (p) => (p.quantidade > 0 ? "" : " esg"),
+      onEditar: (id, chave, valor) => editarCelula(id, chave, valor),
+      onAtivar: () => { atualizarFx(); if (grade) atualizarTotais(); },
+      onAbrir: (id) => abrirGaveta(id),
+      onOrdenar: alternarOrdem,
+      onExcluir: () => excluirSelecionados(),
+      onDigitar: (v) => { if (document.activeElement !== $("#fx-input")) $("#fx-input").value = v; },
+      onSomenteLeitura: (p, col) => {
+        if (col.chave === "_n") return abrirGaveta(p.id);
+        toast(col.calc ? `${col.titulo} é calculado pela fórmula — altere os valores de origem.` : "Coluna só de leitura.");
+      },
+      onColar: colar,
+      onAviso: (m) => toast(m, "ok"),
+    });
+    E.grade = true;
+    grade.definirColunas(colunasVisiveis());
+    if (E.prefs.ordem) grade.definirOrdem(E.prefs.ordem.chave, E.prefs.ordem.desc);
+  }
+
+  function editarCelula(id, chave, valor) {
+    const p = E.produtos.get(id);
+    if (!p) return;
+    try {
+      const novo = aplicarValor(p, chave, valor);
+      if (novo) {
+        const col = COLUNAS.find((c) => c.chave === chave);
+        confirmarMudancas([novo], `editar ${col.titulo.toLowerCase()}`, { refiltrar: false });
+      }
+    } catch (err) { toast(err.message, "erro"); }
+  }
+
+  function colar(i0, c0, matriz) {
+    const cols = grade.colunas;
+    const novos = [];
+    let erros = 0;
+    for (let r = 0; r < matriz.length; r++) {
+      const base = grade.dados[i0 + r];
+      if (!base) break;
+      let p = E.produtos.get(base.id);
+      for (let k = 0; k < matriz[r].length; k++) {
+        const col = cols[c0 + k];
+        if (!col || !col.editavel) continue;
+        try { const n = aplicarValor(p, col.chave, matriz[r][k]); if (n) p = n; } catch (_) { erros++; }
+      }
+      if (p !== E.produtos.get(base.id)) novos.push(p);
+    }
+    if (novos.length) confirmarMudancas(novos, `colar em ${novos.length} linha(s)`, { refiltrar: false });
+    toast(`${novos.length} linha(s) atualizadas por colagem` + (erros ? ` · ${erros} valor(es) inválido(s) ignorado(s)` : ""), erros ? "erro" : "ok");
+  }
+
+  function atualizarFx() {
+    const p = grade.produtoAtivo(), col = grade.colunaAtiva();
+    const inp = $("#fx-input"), nome = $("#fx-nome");
+    if (!p || !col) { nome.textContent = "—"; inp.value = ""; inp.readOnly = true; return; }
+    nome.textContent = `L${grade.ativa.i + 1} · ${col.titulo}`;
+    nome.title = p.nome;
+    if (grade.editando()) return;
+    if (col.chave === "_n") { inp.readOnly = true; inp.value = p.nome; return; }
+    if (col.calc) {
+      inp.readOnly = true;
+      const c = E.calc.get(p.id);
+      const n2 = (x) => numEdicao(x, 2);
+      if (col.chave === "custo") inp.value = `= ${n2(p.valor_real)} ÷ ${n2(c.cotacao)}   →   ${C.formatarEuro(c.custo)}`;
+      else if (col.chave === "venda") inp.value = `= ${n2(c.custo)} × (1 + ${n2(p.comissao)} + ${n2(p.lucro)} + ${n2(p.iva)}) + ${n2(p.custo_transporte)} + ${n2(p.custo_embalagem)} + ${n2(p.iva_alfandega)}   →   ${C.formatarEuro(c.venda)}`;
+      else inp.value = `= ${n2(c.venda)} × ${p.quantidade}   →   ${C.formatarEuro(c.venda * p.quantidade)}`;
+      return;
+    }
+    inp.readOnly = !col.editavel;
+    inp.value = valorEdicao(p, col) + (col.tipo === "pct" ? "%" : "");
+  }
+
+  function ligarFx() {
+    const inp = $("#fx-input");
+    inp.addEventListener("input", () => { if (grade.editando()) grade.definirValorEditor(inp.value); });
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const p = grade.produtoAtivo(), col = grade.colunaAtiva();
+        if (grade.editando()) grade.fecharEditor(true, "baixo");
+        else if (p && col && col.editavel) { editarCelula(p.id, col.chave, inp.value); grade.focar(); }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        if (grade.editando()) grade.fecharEditor(false);
+        atualizarFx(); grade.focar();
+      }
+    });
+    inp.addEventListener("mousedown", () => {
+      // clicar na barra fx enquanto a célula está a ser editada não deve fechar o editor
+      if (grade.editando()) { const v = grade.valorEditor(); setTimeout(() => { inp.value = v; }, 0); }
+    });
+  }
+
+  /* ========================================================================
+   * AÇÕES: NOVO, DUPLICAR, EXCLUIR
+   * ===================================================================== */
+  function produtoNovo(extra) {
+    const c = E.config;
+    return C.normalizarProduto(Object.assign({
+      id: novoId(), nome: "Novo produto", tipo: c.categorias[0] || "Outro", valor_real: 0, quantidade: 1,
+      comissao: c.comissao, lucro: c.lucro, iva: c.iva, custo_transporte: c.custo_transporte,
+      custo_embalagem: c.custo_embalagem, iva_alfandega: c.iva_alfandega, criadoEm: agora(),
+    }, extra || {}), c);
+  }
+
+  async function novo() {
+    irPara("produtos");
+    const p = produtoNovo();
+    if (filtrosAtivos()) limparFiltros();
+    await confirmarMudancas([p], "novo produto");
+    grade.irPara(p.id, "nome", true);
+  }
+
+  async function duplicar() {
+    const ids = grade.selecionados();
+    if (!ids.length) return toast("Selecione uma linha para duplicar.");
+    const t = agora();
+    const copias = ids.map((id, k) => {
+      const o = E.produtos.get(id);
+      return Object.assign({}, o, { id: novoId(), nome: `${o.nome} (cópia)`, codigo: o.codigo ? `${o.codigo}-CP` : "", criadoEm: t + k });
+    });
+    await confirmarMudancas(copias, ids.length > 1 ? `duplicar ${ids.length} linhas` : "duplicar linha");
+    grade.irPara(copias[0].id, "nome");
+    toast(ids.length > 1 ? `${ids.length} linhas duplicadas` : "Linha duplicada", "ok");
+  }
+
+  async function excluirSelecionados() {
+    const ids = grade.selecionados();
+    if (!ids.length) return toast("Selecione uma linha para excluir.");
+    const nome = ids.length === 1 ? `<b>${esc(E.produtos.get(ids[0]).nome)}</b>` : `<b>${fmtInt.format(ids.length)} produtos</b>`;
+    const ok = await confirmar({
+      titulo: "Excluir", perigo: true, botao: "Excluir", icone: "lixo",
+      texto: `Excluir ${nome}? A exclusão também é enviada aos outros PCs. Pode desfazer com Ctrl+Z.`,
+    });
+    if (!ok) return;
+    const lapides = ids.map((id) => Object.assign({}, E.produtos.get(id), { excluido: true }));
+    await confirmarMudancas(lapides, ids.length > 1 ? `excluir ${ids.length} linhas` : "excluir linha");
+    grade.limparSelecao();
+    if (E.gavetaId && ids.includes(E.gavetaId)) fecharGaveta();
+    toast(ids.length > 1 ? `${ids.length} produtos excluídos` : "Produto excluído", "ok", { texto: "Desfazer", fn: desfazer });
+  }
+
+  /* ========================================================================
+   * AJUSTE EM LOTE
+   * ===================================================================== */
+  const ACOES_LOTE = [
+    { id: "definir_lucro", rot: "Definir lucro (%)", campo: "lucro", tipo: "pct" },
+    { id: "somar_lucro", rot: "Somar ao lucro (pontos %)", campo: "lucro", tipo: "pct", somar: true },
+    { id: "definir_comissao", rot: "Definir comissão (%)", campo: "comissao", tipo: "pct" },
+    { id: "definir_iva", rot: "Definir IVA (%)", campo: "iva", tipo: "pct" },
+    { id: "reajustar_valor", rot: "Reajustar valor R$ (± %)", campo: "valor_real", tipo: "fator" },
+    { id: "definir_valor", rot: "Definir valor (R$)", campo: "valor_real", tipo: "num" },
+    { id: "definir_frete", rot: "Definir frete (€)", campo: "custo_transporte", tipo: "num" },
+    { id: "definir_embalagem", rot: "Definir embalagem (€)", campo: "custo_embalagem", tipo: "num" },
+    { id: "definir_alfandega", rot: "Definir IVA alfândega (€)", campo: "iva_alfandega", tipo: "num" },
+    { id: "definir_categoria", rot: "Definir categoria", campo: "tipo", tipo: "cat" },
+    { id: "definir_estoque", rot: "Definir estoque", campo: "quantidade", tipo: "int" },
+    { id: "somar_estoque", rot: "Somar ao estoque (±)", campo: "quantidade", tipo: "int", somar: true },
+  ];
+
+  function idsDoEscopo(escopo) {
+    if (escopo === "selecionados") return grade.selecionados();
+    if (escopo === "filtrados") return E.visiveis.map((p) => p.id);
+    return vivos().map((p) => p.id);
+  }
+
+  function htmlEscopo(nome = "escopo") {
+    const sel = grade.selecao.size;
+    const filtr = E.visiveis.length, todos = E.calc.size;
+    const op = (v, r, n, marcado) => `<label class="check"><input type="radio" name="${nome}" value="${v}" ${marcado ? "checked" : ""}> ${r} <b>(${fmtInt.format(n)})</b></label>`;
+    return `<div class="f"><span>Aplicar a</span>
+      ${sel > 1 ? op("selecionados", "Linhas selecionadas", sel, true) : ""}
+      ${filtrosAtivos() ? op("filtrados", "Linhas filtradas", filtr, sel <= 1) : ""}
+      ${op("todos", "Todos os produtos", todos, sel <= 1 && !filtrosAtivos())}</div>`;
+  }
+
+  function calcularLote(acao, bruto, p) {
+    const a = ACOES_LOTE.find((x) => x.id === acao);
+    let v;
+    switch (a.tipo) {
+      case "pct": v = C.parsePercentagem(bruto, NaN); break;
+      case "fator": { const f = C.parsePercentagem(bruto, NaN); v = Number.isFinite(f) ? C.arred(p.valor_real * (1 + f), 2) : NaN; break; }
+      case "num": v = C.avaliarExpressao(bruto, NaN); break;
+      case "int": v = Math.trunc(C.avaliarExpressao(bruto, NaN)); break;
+      case "cat": v = String(bruto).trim(); break;
+    }
+    if (a.tipo !== "cat" && !Number.isFinite(v)) return null;
+    if (a.tipo === "cat" && !v) return null;
+    if (a.somar) v = a.campo === "lucro" ? Math.max(0, C.arred(p.lucro + v, 6)) : Math.max(0, p.quantidade + v);
+    if (p[a.campo] === v) return p;
+    return Object.assign({}, p, { [a.campo]: v });
+  }
+
+  function abrirLote() {
+    if (!E.calc.size) return toast("Ainda não há produtos.");
+    const opcoes = ACOES_LOTE.map((a) => `<option value="${a.id}">${esc(a.rot)}</option>`).join("");
+    abrirModal({
+      titulo: "Ajuste em lote", icone: "camadas",
+      corpoHtml: `${htmlEscopo()}
+        <div class="form">
+          <label class="f"><span>Ação</span><select id="l-acao">${opcoes}</select></label>
+          <label class="f" id="l-valor-box"><span>Valor</span><input class="campo" id="l-valor" placeholder="ex.: 60"></label>
+        </div>
+        <div class="resultado" id="l-prev">Escreva um valor para ver o efeito.</div>`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: "Aplicar", classe: "ouro", acao: async (el) => {
+            const escopo = $("input[name=escopo]:checked", el).value;
+            const acao = $("#l-acao", el).value, bruto = $("#l-valor", el).value;
+            const novos = [];
+            for (const id of idsDoEscopo(escopo)) {
+              const p = E.produtos.get(id); const n = calcularLote(acao, bruto, p);
+              if (n === null) throw new Error("Valor inválido.");
+              if (n !== p) novos.push(n);
+            }
+            await confirmarMudancas(novos, "ajuste em lote");
+            toast(`${fmtInt.format(novos.length)} produtos atualizados`, "ok", { texto: "Desfazer", fn: desfazer });
+          },
+        },
+      ],
+      aoAbrir: (el) => {
+        const trocarCampo = () => {
+          const a = ACOES_LOTE.find((x) => x.id === $("#l-acao", el).value);
+          const box = $("#l-valor-box", el);
+          const antigo = $("#l-valor", el).value;
+          box.innerHTML = a.tipo === "cat"
+            ? `<span>Categoria</span><select id="l-valor">${E.config.categorias.map((c) => `<option>${esc(c)}</option>`).join("")}</select>`
+            : `<span>Valor</span><input class="campo" id="l-valor" value="${esc(antigo)}" placeholder="${a.tipo === "fator" ? "ex.: 10 (= +10%) ou -5" : a.tipo === "pct" ? "ex.: 60" : "ex.: 1,50"}">`;
+          $("#l-valor", el).addEventListener("input", prev);
+          $("#l-valor", el).addEventListener("change", prev);
+          prev();
+        };
+        const prev = () => {
+          const escopo = $("input[name=escopo]:checked", el).value;
+          const acao = $("#l-acao", el).value, bruto = $("#l-valor", el).value;
+          const ids = idsDoEscopo(escopo);
+          let antes = 0, depois = 0, mud = 0, invalido = false;
+          for (const id of ids) {
+            const p = E.produtos.get(id), n = calcularLote(acao, bruto, p);
+            if (n === null) { invalido = true; break; }
+            antes += E.calc.get(id).venda;
+            depois += C.calcularPreco(n, E.config).venda;
+            if (n !== p) mud++;
+          }
+          const box = $("#l-prev", el);
+          if (invalido || !String(bruto).trim()) { box.textContent = "Escreva um valor para ver o efeito."; return; }
+          const k = ids.length || 1;
+          box.innerHTML = `<b>${fmtInt.format(mud)}</b> de ${fmtInt.format(ids.length)} produtos mudam · preço médio <b>${esc(C.formatarEuro(antes / k))}</b> → <b>${esc(C.formatarEuro(depois / k))}</b>`;
+        };
+        $("#l-acao", el).addEventListener("change", trocarCampo);
+        $$("input[name=escopo]", el).forEach((r) => r.addEventListener("change", prev));
+        trocarCampo();
+      },
+    });
+  }
+
+  /* ========================================================================
+   * LOCALIZAR E SUBSTITUIR
+   * ===================================================================== */
+  const CAMPOS_TEXTO = [["todos", "Todos os campos de texto"], ["nome", "Nome"], ["codigo", "Cód. interno"], ["codigo_fabri", "Cód. fabr."],
+    ["codigo_red", "Código RED"], ["tipo", "Categoria"], ["observacao", "Observações"]];
+
+  function substituirEm(p, campos, busca, troca, diferenciar) {
+    let alterado = null, ocorr = 0;
+    const re = new RegExp(busca.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), diferenciar ? "g" : "gi");
+    for (const c of campos) {
+      const v = String(p[c] ?? "");
+      const m = v.match(re);
+      if (!m) continue;
+      ocorr += m.length;
+      const nv = v.replace(re, () => troca);
+      if (nv !== v) { alterado = alterado || Object.assign({}, p); alterado[c] = c === "nome" ? (nv.trim() || "Sem nome") : nv; }
+    }
+    return { alterado, ocorr };
+  }
+
+  function abrirSubstituir() {
+    if (!E.calc.size) return toast("Ainda não há produtos.");
+    abrirModal({
+      titulo: "Localizar e substituir", icone: "trocar",
+      corpoHtml: `<div class="form">
+          <label class="f"><span>Localizar</span><input class="campo" id="s-busca" placeholder="texto a procurar"></label>
+          <label class="f"><span>Substituir por</span><input class="campo" id="s-troca" placeholder="(vazio = apagar)"></label>
+          <label class="f largo"><span>Onde</span><select id="s-campo">${CAMPOS_TEXTO.map(([v, r]) => `<option value="${v}">${r}</option>`).join("")}</select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="s-dif"> Diferenciar maiúsculas de minúsculas</label>
+        ${htmlEscopo()}
+        <div class="resultado" id="s-prev">Escreva o texto a procurar.</div>`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: "Substituir tudo", classe: "ouro", acao: async (el) => {
+            const r = calcular(el);
+            if (!r) throw new Error("Escreva o texto a procurar.");
+            if (!r.novos.length) throw new Error("Nada para substituir.");
+            await confirmarMudancas(r.novos, "substituir texto");
+            toast(`${fmtInt.format(r.ocorr)} ocorrência(s) substituída(s) em ${fmtInt.format(r.novos.length)} produto(s)`, "ok", { texto: "Desfazer", fn: desfazer });
+          },
+        },
+      ],
+      aoAbrir: (el) => {
+        const prev = () => {
+          const r = calcular(el);
+          $("#s-prev", el).innerHTML = r ? `<b>${fmtInt.format(r.ocorr)}</b> ocorrência(s) em <b>${fmtInt.format(r.novos.length)}</b> produto(s)` : "Escreva o texto a procurar.";
+        };
+        $$("input, select", el).forEach((i) => i.addEventListener("input", prev));
+      },
+    });
+    function calcular(el) {
+      const busca = $("#s-busca", el).value;
+      if (!busca) return null;
+      const troca = $("#s-troca", el).value, dif = $("#s-dif", el).checked, campo = $("#s-campo", el).value;
+      const campos = campo === "todos" ? CAMPOS_TEXTO.slice(1).map((c) => c[0]) : [campo];
+      const novos = []; let ocorr = 0;
+      for (const id of idsDoEscopo($("input[name=escopo]:checked", el).value)) {
+        const r = substituirEm(E.produtos.get(id), campos, busca, troca, dif);
+        ocorr += r.ocorr; if (r.alterado) novos.push(r.alterado);
+      }
+      return { novos, ocorr };
+    }
+  }
+
+  /* ========================================================================
+   * RATEIO DE FRETE
+   * ===================================================================== */
+  function abrirFrete() {
+    if (!E.calc.size) return toast("Ainda não há produtos.");
+    abrirModal({
+      titulo: "Rateio de frete do lote", icone: "caminhao",
+      corpoHtml: `<p>Divide o frete total do lote pelo número de peças e aplica o valor a cada produto.</p>
+        <div class="form">
+          <label class="f"><span>Frete total do lote (€)</span><input class="campo" id="r-total" value="50"></label>
+          <label class="f"><span>Total de peças</span><input class="campo" id="r-pecas"></label>
+        </div>
+        ${htmlEscopo()}
+        <div class="resultado grande"><span>Frete por peça</span><b id="r-res">—</b></div>
+        <label class="check"><input type="checkbox" id="r-padrao" checked> Usar também como padrão para novos produtos</label>`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: "Aplicar", classe: "ouro", acao: async (el) => {
+            const v = valor(el);
+            if (!Number.isFinite(v)) throw new Error("Indique o frete total e um número de peças maior que zero.");
+            const novos = [];
+            for (const id of idsDoEscopo($("input[name=escopo]:checked", el).value)) {
+              const p = E.produtos.get(id);
+              if (p.custo_transporte !== v) novos.push(Object.assign({}, p, { custo_transporte: v }));
+            }
+            if ($("#r-padrao", el).checked) await salvarConfig({ custo_transporte: v });
+            await confirmarMudancas(novos, "rateio de frete");
+            toast(`Frete de ${C.formatarEuro(v)} aplicado a ${fmtInt.format(novos.length)} produto(s)`, "ok", { texto: "Desfazer", fn: desfazer });
+          },
+        },
+      ],
+      aoAbrir: (el) => {
+        const pecasEscopo = () => idsDoEscopo($("input[name=escopo]:checked", el).value)
+          .reduce((s, id) => s + Math.max(0, E.produtos.get(id).quantidade || 0), 0);
+        const euro4 = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 4 });
+        const atual = () => { $("#r-res", el).textContent = Number.isFinite(valor(el)) ? euro4.format(valor(el)) : "—"; };
+        $("#r-pecas", el).value = pecasEscopo() || 1;
+        $$("input[type=text], input.campo", el).forEach((i) => i.addEventListener("input", atual));
+        $$("input[name=escopo]", el).forEach((r) => r.addEventListener("change", () => { $("#r-pecas", el).value = pecasEscopo() || 1; atual(); }));
+        atual();
+      },
+    });
+    function valor(el) {
+      const tot = C.avaliarExpressao($("#r-total", el).value, NaN);
+      const pc = Math.trunc(C.avaliarExpressao($("#r-pecas", el).value, NaN));
+      return pc > 0 && Number.isFinite(tot) ? C.arred(tot / pc, 4) : NaN;
+    }
+  }
+
+  /* ========================================================================
+   * COLUNAS
+   * ===================================================================== */
+  function abrirColunas() {
+    const lista = COLUNAS.filter((c) => !c.fixa).map((c) =>
+      `<label class="check"><input type="checkbox" data-col="${c.chave}" ${colunaVisivel(c) ? "checked" : ""}> ${esc(c.titulo)}</label>`).join("");
+    abrirModal({
+      titulo: "Colunas visíveis", icone: "colunas",
+      corpoHtml: `<div class="lista-colunas">${lista}</div>`,
+      botoes: [
+        { texto: "Repor padrão", classe: "fantasma", acao: () => { E.prefs.colunas = {}; salvarPrefs(); grade.definirColunas(colunasVisiveis()); grade.definirDados(E.visiveis); } },
+        {
+          texto: "Aplicar", classe: "ouro", acao: (el) => {
+            const cols = {};
+            $$("[data-col]", el).forEach((i) => { cols[i.dataset.col] = i.checked; });
+            E.prefs.colunas = cols; salvarPrefs();
+            grade.definirColunas(colunasVisiveis()); grade.definirDados(E.visiveis);
+          },
+        },
+      ],
+    });
+  }
+
+  /* ========================================================================
+   * CSV: IMPORTAR / EXPORTAR, RELATÓRIO
+   * ===================================================================== */
+  async function importarCSV() {
+    const file = await escolherArquivo(".csv,text/csv,.txt");
+    if (!file) return;
+    let r;
+    try { r = CSV.importar(await lerTexto(file), E.config); }
+    catch (err) { return toast("Não foi possível ler o ficheiro: " + err.message, "erro"); }
+    if (!r.produtos.length) return toast("Nenhum produto encontrado no ficheiro (é preciso uma coluna “nome”).", "erro");
+    const cats = new Set(E.config.categorias);
+    const novasCats = [...new Set(r.produtos.map((p) => p.tipo))].filter((c) => !cats.has(c));
+    const atualizaveis = r.produtos.filter((p) => p.id && E.produtos.has(p.id) && !E.produtos.get(p.id).excluido).length;
+    const existentes = E.calc.size;
+    abrirModal({
+      titulo: "Importar produtos", icone: "importar",
+      corpoHtml: `<p><b>${fmtInt.format(r.produtos.length)}</b> produto(s) encontrados em <b>${esc(file.name)}</b>${r.formatoAntigo ? " (formato do sistema antigo)" : ""}.
+          ${r.ignoradas ? `${r.ignoradas} linha(s) sem nome foram ignoradas.` : ""}</p>
+        ${atualizaveis ? `<p>${fmtInt.format(atualizaveis)} já existem aqui (mesmo ID) e serão <b>atualizados</b>.</p>` : ""}
+        ${novasCats.length ? `<p>Novas categorias: ${novasCats.map((c) => `<span class="etiqueta">${esc(c)}</span>`).join(" ")}</p>` : ""}
+        ${existentes ? `<div class="f"><span>O que fazer com os ${fmtInt.format(existentes)} produtos atuais?</span>
+          <label class="check"><input type="radio" name="modo" value="juntar" checked> Manter e juntar os importados</label>
+          <label class="check"><input type="radio" name="modo" value="substituir"> Excluir os atuais e ficar só com os importados</label></div>` : ""}`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: "Importar", classe: "ouro", acao: async (el) => {
+            const modo = ($("input[name=modo]:checked", el) || {}).value || "juntar";
+            const lista = [];
+            const ids = new Set();
+            for (const p of r.produtos) {
+              const ex = p.id && E.produtos.get(p.id);
+              const id = p.id && !ids.has(p.id) ? p.id : novoId();
+              ids.add(id);
+              lista.push(Object.assign({}, p, { id, excluido: false, criadoEm: ex && !ex.excluido ? ex.criadoEm : p.criadoEm }));
+            }
+            if (modo === "substituir") {
+              for (const p of vivos()) if (!ids.has(p.id)) lista.push(Object.assign({}, p, { excluido: true }));
+            }
+            limparFiltros();
+            await confirmarMudancas(lista, "importar CSV");
+            toast(`${fmtInt.format(r.produtos.length)} produto(s) importado(s)`, "ok", { texto: "Desfazer", fn: desfazer });
+          },
+        },
+      ],
+    });
+  }
+
+  function exportarCSV() {
+    const lista = E.visiveis.length ? E.visiveis : vivos();
+    if (!lista.length) return toast("Não há produtos para exportar.");
+    baixarArquivo(`duotec-produtos-${new Date().toISOString().slice(0, 10)}.csv`, CSV.exportar(lista, E.config), "text/csv;charset=utf-8");
+    toast(`${fmtInt.format(lista.length)} produto(s) exportado(s)${filtrosAtivos() ? " (só os filtrados)" : ""}`, "ok");
+  }
+
+  function relatorio() {
+    const lista = E.visiveis.slice();
+    if (!lista.length) return toast("Não há produtos para o relatório.");
+    const grupos = new Map();
+    for (const p of lista) { if (!grupos.has(p.tipo)) grupos.set(p.tipo, []); grupos.get(p.tipo).push(p); }
+    let totalPecas = 0, totalValor = 0;
+    let corpo = "";
+    for (const [cat, itens] of [...grupos.entries()].sort((a, b) => colator.compare(a[0], b[0]))) {
+      let pc = 0, val = 0;
+      const linhas = itens.sort((a, b) => colator.compare(a.nome, b.nome)).map((p) => {
+        const v = E.calc.get(p.id).venda, q = Math.max(0, p.quantidade || 0);
+        pc += q; val += v * q;
+        return `<tr><td>${esc(p.codigo || p.codigo_fabri || "")}</td><td>${esc(p.nome)}</td><td class="n">${q}</td><td class="n">${esc(C.formatarEuro(v))}</td><td class="n">${esc(C.formatarEuro(v * q))}</td></tr>`;
+      }).join("");
+      totalPecas += pc; totalValor += val;
+      corpo += `<h2>${esc(cat)} <small>${itens.length} produto(s)</small></h2>
+        <table><thead><tr><th>Código</th><th>Produto</th><th class="n">Estoque</th><th class="n">Preço</th><th class="n">Total</th></tr></thead>
+        <tbody>${linhas}</tbody><tfoot><tr><td></td><td>Subtotal</td><td class="n">${pc}</td><td></td><td class="n">${esc(C.formatarEuro(val))}</td></tr></tfoot></table>`;
+    }
+    const filtros = [F.busca && `pesquisa “${F.busca}”`, F.cat && `categoria ${F.cat}`, F.preco && "faixa de preço", F.lucro && "faixa de lucro",
+      F.estoque && (F.estoque === "com" ? "em estoque" : "esgotados")].filter(Boolean).join(", ");
+    const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório de inventário — DuoTec</title><style>
+      body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
+      header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:8px}
+      h1{font:600 26px Georgia,serif;margin:0;color:#8a6812} header p{margin:0;color:#555}
+      h2{font:600 16px Georgia,serif;margin:22px 0 6px;color:#8a6812} h2 small{font:400 11px system-ui;color:#777}
+      table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;border-bottom:1px solid #e5dfd0;text-align:left}
+      th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#666} .n{text-align:right;font-variant-numeric:tabular-nums}
+      tfoot td{font-weight:600;border-bottom:0} .resumo{display:flex;gap:28px;margin:14px 0 4px} .resumo b{display:block;font:600 20px Georgia,serif;color:#8a6812}
+      @page{margin:14mm} tr{break-inside:avoid}</style></head><body>
+      <header><div><h1>DuoTec · Relatório de inventário</h1><p>${esc(dataHora(agora()))}${filtros ? " · filtro: " + esc(filtros) : ""}</p></div></header>
+      <div class="resumo"><div>Produtos<b>${fmtInt.format(lista.length)}</b></div><div>Peças<b>${fmtInt.format(totalPecas)}</b></div><div>Valor do estoque<b>${esc(C.formatarEuro(totalValor))}</b></div></div>
+      ${corpo}</body></html>`;
+    const fr = document.createElement("iframe");
+    fr.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
+    document.body.appendChild(fr);
+    fr.contentDocument.open(); fr.contentDocument.write(html); fr.contentDocument.close();
+    setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 1500); }, 150);
+  }
+
+  /* ========================================================================
+   * GAVETA (detalhes do produto)
+   * ===================================================================== */
+  const CORES_COMP = { custo: "#8b8475", comissao: "#6f8fb8", lucro: "var(--ouro)", iva: "#b77b5a", frete: "#5f9f80", embalagem: "#9b80b5", alfandega: "#9a9a9a" };
+  const ROT_COMP = { custo: "Custo", comissao: "Comissão", lucro: "Lucro", iva: "IVA", frete: "Frete", embalagem: "Embalagem", alfandega: "Alfândega" };
+
+  function abrirGaveta(id) { E.gavetaId = id; desenharGaveta(); $("#gaveta").classList.add("aberta"); $("#gaveta").setAttribute("aria-hidden", "false"); }
+  function fecharGaveta() { E.gavetaId = null; $("#gaveta").classList.remove("aberta"); $("#gaveta").setAttribute("aria-hidden", "true"); if (E.vista === "produtos") grade.focar(); }
+
+  function htmlComposicao(c) {
+    const partes = ["custo", "comissao", "lucro", "iva", "frete", "embalagem", "alfandega"];
+    const total = c.venda || 1;
+    return `<div class="barra-comp">${partes.filter((k) => c[k] > 0).map((k) => `<i style="flex:${c[k] / total};background:${CORES_COMP[k]}" title="${ROT_COMP[k]}"></i>`).join("")}</div>
+      <div class="legenda">${partes.map((k) => `<div><span class="ponto" style="background:${CORES_COMP[k]}"></span>${ROT_COMP[k]}<b>${esc(C.formatarEuro(c[k]))}</b></div>`).join("")}</div>`;
+  }
+
+  function desenharGaveta() {
+    const p = E.produtos.get(E.gavetaId);
+    const g = $("#gaveta");
+    if (!p || p.excluido) { fecharGaveta(); return; }
+    const c = E.calc.get(p.id);
+    const campo = (chave, rot, sufixo, largo) => {
+      const col = COLUNAS.find((x) => x.chave === chave);
+      const v = esc(valorEdicao(p, col));
+      return `<label class="f${largo ? " largo" : ""}"><span>${rot}</span><span class="sufixo"><input class="campo" data-campo="${chave}" value="${v}" autocomplete="off">${sufixo ? `<em>${sufixo}</em>` : ""}</span></label>`;
+    };
+    g.innerHTML = `
+      <div class="gav-topo"><div><h2>${esc(p.nome)}</h2><p>Criado ${esc(dataHora(p.criadoEm))} · alterado ${esc(quando(p.atualizadoEm))}</p></div>
+        <button class="btn-ico" data-g="fechar" title="Fechar (Esc)">${ico("x")}</button></div>
+      <div class="gav-corpo">
+        <div class="preco-destaque"><small>Preço de venda</small><div class="valor" id="g-venda">${esc(C.formatarEuro(c.venda))}</div><div id="g-comp">${htmlComposicao(c)}</div></div>
+        <h3 class="titulo-sec">Identificação</h3>
+        <div class="form">
+          ${campo("nome", "Nome do produto", "", true)}
+          ${campo("codigo", "Cód. interno")}${campo("codigo_fabri", "Cód. fabricante")}
+          ${campo("codigo_red", "Código RED")}
+          <label class="f"><span>Categoria</span><select data-campo="tipo">${E.config.categorias.concat(E.config.categorias.includes(p.tipo) ? [] : [p.tipo])
+            .map((x) => `<option ${x === p.tipo ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+        </div>
+        <h3 class="titulo-sec">Preço</h3>
+        <div class="form">
+          ${campo("valor_real", "Valor de compra", "R$")}${campo("quantidade", "Estoque", "pçs")}
+          ${campo("comissao", "Comissão", "%")}${campo("lucro", "Lucro", "%")}
+          ${campo("iva", "IVA", "%")}${campo("custo_transporte", "Frete", "€")}
+          ${campo("custo_embalagem", "Embalagem", "€")}${campo("iva_alfandega", "IVA alfândega", "€")}
+        </div>
+        <h3 class="titulo-sec">Observações</h3>
+        <textarea class="campo" data-campo="observacao" rows="3">${esc(p.observacao)}</textarea>
+      </div>
+      <div class="gav-rodape">
+        <button class="btn" data-g="duplicar">${ico("copiar")}<span>Duplicar</span></button>
+        <button class="btn perigo" data-g="excluir">${ico("lixo")}<span>Excluir</span></button>
+      </div>`;
+    $$("[data-campo]", g).forEach((inp) => {
+      inp.addEventListener("input", () => previsaoGaveta(g));
+      inp.addEventListener("change", () => {
+        const atual = E.produtos.get(E.gavetaId);
+        try {
+          const n = aplicarValor(atual, inp.dataset.campo, inp.value);
+          if (n) confirmarMudancas([n], "editar produto", { refiltrar: false });
+        } catch (err) { toast(err.message, "erro"); inp.value = valorEdicao(atual, COLUNAS.find((x) => x.chave === inp.dataset.campo)); }
+      });
+    });
+    $("[data-g=fechar]", g).onclick = fecharGaveta;
+    $("[data-g=duplicar]", g).onclick = () => { grade.irPara(p.id); duplicar().then(() => abrirGaveta(grade.idAtivo())); };
+    $("[data-g=excluir]", g).onclick = () => { grade.irPara(p.id); excluirSelecionados(); };
+  }
+
+  function previsaoGaveta(g) {
+    let p = E.produtos.get(E.gavetaId);
+    for (const inp of $$("[data-campo]", g)) { try { p = aplicarValor(p, inp.dataset.campo, inp.value) || p; } catch (_) { /* ignora até ficar válido */ } }
+    const c = C.calcularPreco(p, E.config);
+    $("#g-venda", g).textContent = C.formatarEuro(c.venda);
+    $("#g-comp", g).innerHTML = htmlComposicao(c);
+  }
+
+  /* ========================================================================
+   * PAINEL
+   * ===================================================================== */
+  function desenharPainel() {
+    const lista = vivos();
+    let pecas = 0, valor = 0, custo = 0, lucro = 0, esg = 0, somaLucro = 0;
+    const porCat = new Map();
+    for (const p of lista) {
+      const c = E.calc.get(p.id), q = Math.max(0, p.quantidade || 0);
+      pecas += q; valor += c.venda * q; custo += c.custo * q; lucro += c.lucro * q; somaLucro += p.lucro;
+      if (!(p.quantidade > 0)) esg++;
+      const k = porCat.get(p.tipo) || { n: 0, valor: 0, pecas: 0 };
+      k.n++; k.valor += c.venda * q; k.pecas += q; porCat.set(p.tipo, k);
+    }
+    const cats = [...porCat.entries()].sort((a, b) => b[1].valor - a[1].valor || b[1].n - a[1].n);
+    const maxCat = Math.max(1, ...cats.map((c) => c[1].valor));
+    const topo = lista.slice().sort((a, b) => E.calc.get(b.id).venda - E.calc.get(a.id).venda).slice(0, 8);
+    const kpi = (rot, val, sub, icone, extra = "") => `<div class="kpi vidro ${extra}">${ico(icone)}<small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
+    $("#vista-painel").innerHTML = `
+      <header class="topo"><div class="titulo"><h1>Painel</h1><p>Resumo de todo o inventário · ${esc(Sync.resumo())}</p></div></header>
+      <div class="kpis">
+        ${kpi("Produtos", fmtInt.format(lista.length), `${porCat.size} categoria(s)`, "diamante")}
+        ${kpi("Peças em estoque", fmtInt.format(pecas), `média ${lista.length ? fmtInt.format(Math.round(pecas / lista.length)) : 0} por produto`, "camadas")}
+        ${kpi("Valor de venda do estoque", esc(C.formatarEuro(valor)), `custo ${esc(C.formatarEuro(custo))}`, "painel", "ouro")}
+        ${kpi("Lucro potencial", esc(C.formatarEuro(lucro)), `margem média ${esc(C.formatarPct(lista.length ? somaLucro / lista.length : 0))}`, "calc")}
+        <div class="kpi vidro clicavel" id="kpi-esg">${ico("alerta")}<small>Esgotados</small><b>${fmtInt.format(esg)}</b><span>clique para ver a lista</span></div>
+      </div>
+      <div class="painel-grade">
+        <div class="cartao vidro"><h3>Estoque por categoria <small>valor de venda</small></h3>
+          <div class="barras">${cats.length ? cats.map(([n, k]) => `<div class="barra-linha"><span class="rot" title="${esc(n)}">${esc(n)} <small>(${k.n})</small></span>
+            <span class="trilho"><i style="width:${Math.max(2, (k.valor / maxCat) * 100)}%"></i></span><b>${esc(C.formatarEuro(k.valor))}</b></div>`).join("") : `<p class="nada">Sem dados ainda.</p>`}</div></div>
+        <div class="cartao vidro"><h3>Peças de maior valor</h3>
+          <div class="lista-simples">${topo.length ? topo.map((p) => `<div><span title="${esc(p.nome)}">${esc(p.nome)}</span><b>${esc(C.formatarEuro(E.calc.get(p.id).venda))}</b></div>`).join("") : `<p class="nada">Sem dados ainda.</p>`}</div></div>
+      </div>`;
+    $("#kpi-esg").onclick = () => { limparFiltros(); F.estoque = "sem"; $("#f-estoque").value = "sem"; irPara("produtos"); aplicarFiltros(); };
+  }
+
+  /* ========================================================================
+   * CONFIGURAÇÕES
+   * ===================================================================== */
+  function desenharConfig() {
+    const c = E.config, pr = E.prefs;
+    const pct = (k) => esc(numEdicao(c[k] * 100));
+    const eur = (k) => esc(numEdicao(c[k]));
+    const ficheiro = location.protocol === "file:";
+    $("#vista-config").innerHTML = `
+      <header class="topo"><div class="titulo"><h1>Configurações</h1><p>Fórmula, aparência, sincronização e dados</p></div></header>
+      <div class="cfg">
+        <div class="cartao vidro">
+          <h3>Fórmula e valores padrão</h3>
+          <p class="ajuda">Usados em produtos novos. A cotação vale para todos os produtos. Partilhado entre os PCs.</p>
+          <div class="formula-box">Custo (€) = Valor (R$) ÷ <b>Cotação</b><br>Venda (€) = Custo × (1 + <b>Comissão</b> + <b>Lucro</b> + <b>IVA</b>) + <b>Frete</b> + <b>Embalagem</b> + <b>Alfândega</b></div>
+          <div class="form">
+            <label class="f"><span>Cotação (R$ por 1 €)</span><span class="sufixo"><input class="campo" data-cfg="cotacao" data-t="num" value="${eur("cotacao")}"><em>R$</em></span></label>
+            <label class="f"><span>Comissão padrão</span><span class="sufixo"><input class="campo" data-cfg="comissao" data-t="pct" value="${pct("comissao")}"><em>%</em></span></label>
+            <label class="f"><span>Lucro padrão</span><span class="sufixo"><input class="campo" data-cfg="lucro" data-t="pct" value="${pct("lucro")}"><em>%</em></span></label>
+            <label class="f"><span>IVA padrão</span><span class="sufixo"><input class="campo" data-cfg="iva" data-t="pct" value="${pct("iva")}"><em>%</em></span></label>
+            <label class="f"><span>Frete padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_transporte" data-t="num" value="${eur("custo_transporte")}"><em>€</em></span></label>
+            <label class="f"><span>Embalagem padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_embalagem" data-t="num" value="${eur("custo_embalagem")}"><em>€</em></span></label>
+            <label class="f"><span>IVA alfândega padrão</span><span class="sufixo"><input class="campo" data-cfg="iva_alfandega" data-t="num" value="${eur("iva_alfandega")}"><em>€</em></span></label>
+          </div>
+          <div class="linha-acoes"><button class="btn" id="c-aplicar-padroes">${ico("camadas")}<span>Aplicar padrões aos produtos existentes…</span></button></div>
+        </div>
+
+        <div class="cartao vidro">
+          <h3>Aparência</h3>
+          <div class="f"><span>Tema</span><div class="segmentado" id="c-tema">
+            <button data-tema="escuro" class="${pr.tema === "escuro" ? "ativo" : ""}">Preto & dourado</button>
+            <button data-tema="claro" class="${pr.tema === "claro" ? "ativo" : ""}">Branco & dourado</button></div></div>
+          <label class="check"><input type="checkbox" id="c-leve" ${pr.modoLeve ? "checked" : ""}> Modo leve (sem desfoque nem animações — para PCs mais fracos)</label>
+          <h3 style="margin-top:8px">Categorias</h3>
+          <div class="chips" id="c-cats">${c.categorias.map((x, i) => `<span class="chip">${esc(x)}<button data-rm="${i}" title="Remover">${ico("x")}</button></span>`).join("")}</div>
+          <div class="linha-acoes"><input class="campo" id="c-nova-cat" placeholder="Nova categoria" style="flex:1"><button class="btn pequeno" id="c-add-cat">${ico("mais")}<span>Adicionar</span></button></div>
+        </div>
+
+        <div class="cartao vidro" id="c-drive">
+          <h3>Google Drive</h3>
+          <p class="ajuda">Os dados ficam sempre gravados neste PC. Com o Drive ligado, são enviados e recebidos dos outros PCs automaticamente.</p>
+          <div class="estado-drive ${Sync.estado === "ok" ? "ok" : ""}">${ico(Drive.temToken() ? "nuvem-ok" : "nuvem")}<div><b>${esc(Sync.textoEstado())}</b><span>Última sincronização: ${esc(quando(Sync.meta.ultima))} · backups diários na pasta “DuoTec Joalharia/Backups”</span></div></div>
+          ${ficheiro ? `<div class="aviso">${ico("alerta")}<span>Aberto como ficheiro local: o Google não permite login assim. Abra pelo endereço do site/app instalado para sincronizar.</span></div>` : ""}
+          <label class="f"><span>ID do cliente OAuth (Google Cloud)</span><input class="campo" id="c-client" value="${esc(pr.clientId)}" placeholder="0000000000-xxxx.apps.googleusercontent.com" spellcheck="false"></label>
+          <div class="form">
+            <label class="f"><span>Nome deste PC</span><input class="campo" id="c-nome-pc" value="${esc(pr.nomeDispositivo)}" placeholder="ex.: PC da loja"></label>
+            <label class="f"><span>Sincronizar a cada</span><select id="c-intervalo">${[1, 2, 3, 5, 10, 15, 30].map((m) => `<option value="${m}" ${pr.intervalo === m ? "selected" : ""}>${m} min</option>`).join("")}</select></label>
+          </div>
+          <div class="linha-acoes">
+            <button class="btn ouro" id="c-sync">${ico("sync")}<span>${Drive.temToken() ? "Sincronizar agora" : "Conectar e sincronizar"}</span></button>
+            ${Drive.temToken() ? `<button class="btn fantasma" id="c-sair">${ico("nuvem-off")}<span>Desligar</span></button>` : ""}
+          </div>
+        </div>
+
+        <div class="cartao vidro">
+          <h3>Dados e cópias de segurança</h3>
+          <p class="ajuda">${fmtInt.format(E.calc.size)} produtos neste PC. Exporte uma cópia de vez em quando, além dos backups do Drive.</p>
+          <div class="linha-acoes">
+            <button class="btn" id="c-exp-json">${ico("exportar")}<span>Exportar cópia completa (.json)</span></button>
+            <button class="btn" id="c-imp-json">${ico("importar")}<span>Restaurar cópia (.json)</span></button>
+          </div>
+          <div class="linha-acoes">
+            <button class="btn" id="c-exp-csv">${ico("exportar")}<span>Exportar CSV</span></button>
+            <button class="btn" id="c-imp-csv">${ico("importar")}<span>Importar CSV</span></button>
+          </div>
+          <div class="linha-acoes"><button class="btn perigo" id="c-zerar">${ico("lixo")}<span>Apagar todos os produtos…</span></button></div>
+          <p class="ajuda">DuoTec ${VERSAO} · dispositivo ${esc(E.dispositivo.slice(0, 8))}</p>
+        </div>
+      </div>`;
+    ligarConfig();
+  }
+
+  function ligarConfig() {
+    const v = $("#vista-config");
+    $$("[data-cfg]", v).forEach((inp) => inp.addEventListener("change", async () => {
+      const k = inp.dataset.cfg;
+      const val = inp.dataset.t === "pct" ? C.parsePercentagem(inp.value, NaN) : C.avaliarExpressao(inp.value, NaN);
+      if (!Number.isFinite(val) || val < 0 || (k === "cotacao" && val <= 0)) {
+        toast("Valor inválido.", "erro");
+        inp.value = inp.dataset.t === "pct" ? numEdicao(E.config[k] * 100) : numEdicao(E.config[k]);
+        return;
+      }
+      await salvarConfig({ [k]: C.arred(val, 6) });
+      if (k === "cotacao") { reindexarTudo(); aplicarFiltros(); toast(`Cotação atualizada: preços de ${fmtInt.format(E.calc.size)} produtos recalculados`, "ok"); }
+      else toast("Padrão guardado", "ok");
+    }));
+    $("#c-aplicar-padroes", v).onclick = aplicarPadroesExistentes;
+    $$("#c-tema button", v).forEach((b) => b.onclick = () => { definirTema(b.dataset.tema); desenharConfig(); });
+    $("#c-leve", v).onchange = (e) => { E.prefs.modoLeve = e.target.checked; salvarPrefs(); document.documentElement.classList.toggle("leve", E.prefs.modoLeve); };
+    $$("[data-rm]", v).forEach((b) => b.onclick = async () => {
+      const cat = E.config.categorias[Number(b.dataset.rm)];
+      const emUso = vivos().filter((p) => p.tipo === cat).length;
+      if (emUso && !(await confirmar({ titulo: "Remover categoria", texto: `<b>${esc(cat)}</b> está em ${emUso} produto(s). Eles continuam com essa categoria, mas ela deixa de aparecer na lista. Remover?`, botao: "Remover" }))) return;
+      await salvarConfig({ categorias: E.config.categorias.filter((x) => x !== cat) });
+      montarFiltroCategorias(); desenharConfig();
+    });
+    const addCat = async () => {
+      const nome = $("#c-nova-cat", v).value.trim();
+      if (!nome) return;
+      if (E.config.categorias.some((x) => semAcento(x) === semAcento(nome))) return toast("Essa categoria já existe.");
+      await salvarConfig({ categorias: [...E.config.categorias, nome] });
+      montarFiltroCategorias(); desenharConfig();
+    };
+    $("#c-add-cat", v).onclick = addCat;
+    $("#c-nova-cat", v).onkeydown = (e) => { if (e.key === "Enter") addCat(); };
+    $("#c-client", v).onchange = (e) => { E.prefs.clientId = e.target.value.trim(); salvarPrefs(); Drive.configurar(E.prefs.clientId); Sync.atualizarPill(); };
+    $("#c-nome-pc", v).onchange = (e) => { E.prefs.nomeDispositivo = e.target.value.trim(); salvarPrefs(); };
+    $("#c-intervalo", v).onchange = (e) => { E.prefs.intervalo = Number(e.target.value); salvarPrefs(); };
+    $("#c-sync", v).onclick = async () => {
+      E.prefs.clientId = $("#c-client", v).value.trim(); salvarPrefs(); Drive.configurar(E.prefs.clientId);
+      await Sync.executar(true); desenharConfig();
+    };
+    if ($("#c-sair", v)) $("#c-sair", v).onclick = () => { Drive.desconectar(); Sync.definirEstado("pronto"); desenharConfig(); toast("Drive desligado neste PC. Os dados continuam guardados aqui."); };
+    $("#c-exp-json", v).onclick = exportarJSON;
+    $("#c-imp-json", v).onclick = restaurarJSON;
+    $("#c-exp-csv", v).onclick = () => { const vis = E.visiveis; E.visiveis = []; exportarCSV(); E.visiveis = vis; };
+    $("#c-imp-csv", v).onclick = importarCSV;
+    $("#c-zerar", v).onclick = zerarTudo;
+  }
+
+  function aplicarPadroesExistentes() {
+    const campos = [["comissao", "Comissão"], ["lucro", "Lucro"], ["iva", "IVA"], ["custo_transporte", "Frete"], ["custo_embalagem", "Embalagem"], ["iva_alfandega", "IVA alfândega"]];
+    abrirModal({
+      titulo: "Aplicar padrões aos produtos", icone: "camadas",
+      corpoHtml: `<p>Escolha quais valores padrão substituem os valores atuais dos produtos.</p>
+        <div class="lista-colunas">${campos.map(([k, r]) => `<label class="check"><input type="checkbox" data-k="${k}"> ${r} <b>(${esc(k.startsWith("custo") || k === "iva_alfandega" ? C.formatarEuro(E.config[k]) : C.formatarPct(E.config[k]))})</b></label>`).join("")}</div>
+        ${htmlEscopo()}`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: "Aplicar", classe: "ouro", acao: async (el) => {
+            const ks = $$("[data-k]:checked", el).map((i) => i.dataset.k);
+            if (!ks.length) throw new Error("Escolha pelo menos um valor.");
+            const novos = [];
+            for (const id of idsDoEscopo($("input[name=escopo]:checked", el).value)) {
+              const p = E.produtos.get(id); const n = Object.assign({}, p); let mud = false;
+              for (const k of ks) if (n[k] !== E.config[k]) { n[k] = E.config[k]; mud = true; }
+              if (mud) novos.push(n);
+            }
+            await confirmarMudancas(novos, "aplicar padrões");
+            toast(`${fmtInt.format(novos.length)} produto(s) atualizado(s)`, "ok", { texto: "Desfazer", fn: desfazer });
+          },
+        },
+      ],
+    });
+  }
+
+  function exportarJSON() {
+    const pac = SC.montarPacote([...E.produtos.values()], E.config);
+    baixarArquivo(`duotec-copia-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(pac), "application/json");
+    toast("Cópia completa exportada", "ok");
+  }
+
+  async function restaurarJSON() {
+    const file = await escolherArquivo(".json,application/json");
+    if (!file) return;
+    let pac;
+    try { pac = SC.lerPacote(await lerTexto(file)); } catch (err) { return toast(err.message, "erro"); }
+    const prods = pac.produtos.filter((p) => !p.excluido).map((p) => C.normalizarProduto(p, E.config));
+    const ok = await confirmar({
+      titulo: "Restaurar cópia", perigo: true, botao: "Restaurar",
+      texto: `A cópia de <b>${esc(dataHora(pac.geradoEm))}</b> tem <b>${fmtInt.format(prods.length)}</b> produtos. Os produtos atuais que não estão na cópia serão excluídos (também nos outros PCs). Continuar?`,
+    });
+    if (!ok) return;
+    const ids = new Set(prods.map((p) => p.id));
+    const lista = prods.concat(vivos().filter((p) => !ids.has(p.id)).map((p) => Object.assign({}, p, { excluido: true })));
+    if (pac.config) await salvarConfig(Object.assign({}, configPadrao(), pac.config));
+    reindexarTudo(); montarFiltroCategorias();
+    await confirmarMudancas(lista, "restaurar cópia");
+    toast("Cópia restaurada", "ok", { texto: "Desfazer", fn: desfazer });
+    if (E.vista === "config") desenharConfig();
+  }
+
+  async function zerarTudo() {
+    const n = E.calc.size;
+    if (!n) return toast("Não há produtos para apagar.");
+    abrirModal({
+      titulo: "Apagar todos os produtos", icone: "alerta", perigo: true,
+      corpoHtml: `<p>Isto exclui os <b>${fmtInt.format(n)}</b> produtos deste PC <b>e dos outros PCs</b> na próxima sincronização.
+        Os backups diários do Drive continuam disponíveis. Escreva <b>APAGAR</b> para confirmar.</p>
+        <input class="campo" id="z-conf" placeholder="APAGAR" autocomplete="off">`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: "Apagar tudo", classe: "perigo", acao: async (el) => {
+            if ($("#z-conf", el).value.trim().toUpperCase() !== "APAGAR") throw new Error("Escreva APAGAR para confirmar.");
+            await confirmarMudancas(vivos().map((p) => Object.assign({}, p, { excluido: true })), "apagar todos");
+            toast(`${fmtInt.format(n)} produtos apagados`, "ok", { texto: "Desfazer", fn: desfazer });
+            desenharConfig();
+          },
+        },
+      ],
+    });
+  }
+
+  /* ========================================================================
+   * SINCRONIZAÇÃO COM O GOOGLE DRIVE
+   * ===================================================================== */
+  const Sync = {
+    estado: "desligado",   // desligado | pronto | login | ativo | ok | pendente | erro | offline
+    erro: "",
+    meta: { ultima: 0, modificadoEm: null, sujo: false },
+    emCurso: null,
+    edicoes: 0,
+    ultimaEdicao: 0,
+
+    async iniciar() {
+      this.meta = Object.assign(this.meta, await DB.lerMeta("sync", {}));
+      Drive.configurar(E.prefs.clientId);
+      this.definirEstado(Drive.configurado() ? (Drive.temToken() ? (this.meta.sujo ? "pendente" : "ok") : "login") : "desligado");
+      setInterval(() => this.tique(), 15000);
+      window.addEventListener("online", () => this.tique());
+      window.addEventListener("offline", () => this.definirEstado("offline"));
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden" && this.meta.sujo) this.executar(false);
+        else if (document.visibilityState === "visible") this.tique();
+      });
+      if (Drive.temToken()) this.executar(false);
+    },
+
+    marcarSujo() {
+      this.edicoes++; this.ultimaEdicao = agora();
+      if (!this.meta.sujo) { this.meta.sujo = true; DB.gravarMeta("sync", this.meta); }
+      if (this.estado === "ok") this.definirEstado("pendente");
+    },
+
+    tique() {
+      if (!Drive.configurado() || this.emCurso) return;
+      if (!navigator.onLine) return this.definirEstado("offline");
+      if (!Drive.temToken()) { if (this.estado !== "erro") this.definirEstado("login"); return; }
+      const intervalo = (E.prefs.intervalo || 3) * 60000;
+      const devido = agora() - (this.meta.ultima || 0) > intervalo;
+      const enviar = this.meta.sujo && agora() - this.ultimaEdicao > 10000;
+      if (devido || enviar) this.executar(false);
+      else this.atualizarPill();
+    },
+
+    executar(interativo) {
+      if (this.emCurso) return this.emCurso;
+      if (!Drive.configurado()) {
+        if (interativo) { irPara("config"); setTimeout(() => { const el = $("#c-client"); if (el) { el.focus(); el.scrollIntoView({ block: "center" }); } }, 80); toast("Cole o ID do cliente OAuth do Google para ligar o Drive."); }
+        return Promise.resolve();
+      }
+      this.emCurso = this._executar(interativo).finally(() => { this.emCurso = null; });
+      return this.emCurso;
+    },
+
+    async _executar(interativo) {
+      const edicoesInicio = this.edicoes;
+      this.definirEstado("ativo");
+      try {
+        await Drive.conectar(interativo);
+        const r = await Drive.baixar(this.meta.sujo ? null : this.meta.modificadoEm);
+        let recebidos = 0;
+        if (!r.inalterado) {
+          const remoto = r.texto ? SC.lerPacote(r.texto) : null;
+          const fusao = SC.fundirProdutos([...E.produtos.values()], remoto ? remoto.produtos : []);
+          const fc = SC.fundirConfig(E.config, remoto && remoto.config);
+          // aplicar o que veio de fora
+          if (fusao.paraGravarLocal.length || fusao.paraApagarLocal.length) {
+            for (const p of fusao.paraGravarLocal) E.produtos.set(p.id, p);
+            for (const id of fusao.paraApagarLocal) E.produtos.delete(id);
+            await DB.gravarProdutos(fusao.paraGravarLocal);
+            await DB.apagarProdutos(fusao.paraApagarLocal);
+            recebidos = fusao.paraGravarLocal.length;
+          }
+          if (fc.mudouLocal) { E.config = Object.assign(configPadrao(), fc.config); await DB.gravarMeta("config", E.config); montarFiltroCategorias(); }
+          if (recebidos || fc.mudouLocal) { reindexarTudo(); aplicarFiltros(); if (E.gavetaId) desenharGaveta(); }
+          if (!remoto || fusao.remotoDesatualizado || fc.remotoDesatualizado) {
+            const texto = JSON.stringify(SC.montarPacote(fusao.produtos, E.config));
+            this.meta.modificadoEm = await Drive.enviar(texto);
+          } else this.meta.modificadoEm = r.modificadoEm;
+          try { await Drive.backupDiario(); } catch (err) { console.warn("backup diário falhou", err); }
+        }
+        this.meta.ultima = agora();
+        if (this.edicoes === edicoesInicio) this.meta.sujo = false;
+        await DB.gravarMeta("sync", this.meta);
+        this.erro = "";
+        this.definirEstado(this.meta.sujo ? "pendente" : "ok");
+        if (recebidos) toast(`${fmtInt.format(recebidos)} alteração(ões) recebida(s) de outro PC`, "ok");
+        else if (interativo) toast("Sincronizado com o Google Drive", "ok");
+        if (E.vista === "painel") desenharPainel();
+      } catch (err) {
+        console.warn("sync", err);
+        this.erro = err.message || String(err);
+        if (err.precisaLogin) this.definirEstado("login");
+        else if (!navigator.onLine) this.definirEstado("offline");
+        else this.definirEstado("erro");
+        if (interativo || !err.precisaLogin) toast(this.erro, "erro");
+      }
+    },
+
+    definirEstado(s) { this.estado = s; this.atualizarPill(); },
+
+    textoEstado() {
+      switch (this.estado) {
+        case "desligado": return "Drive não configurado";
+        case "login": return "Entrar no Google Drive";
+        case "ativo": return "A sincronizar…";
+        case "ok": return `Sincronizado ${quando(this.meta.ultima)}`;
+        case "pendente": return "Alterações por enviar";
+        case "offline": return "Sem internet · guardado no PC";
+        case "erro": return "Erro — clique para tentar";
+        default: return "Pronto para sincronizar";
+      }
+    },
+    resumo() { return Drive.configurado() ? this.textoEstado().toLowerCase() : "Drive não configurado"; },
+
+    atualizarPill() {
+      const pill = $("#sync-pill");
+      const icone = { desligado: "nuvem-off", login: "nuvem", ativo: "sync", ok: "nuvem-ok", pendente: "nuvem", offline: "nuvem-off", erro: "alerta", pronto: "nuvem" }[this.estado] || "nuvem";
+      pill.className = "sync-pill " + ({ ok: "ok", ativo: "ativo", erro: "erro", login: "atencao", pendente: "atencao" }[this.estado] || "");
+      pill.innerHTML = ico(icone) + `<span>${esc(this.textoEstado())}</span>`;
+      pill.title = this.erro || "Sincronização com o Google Drive (Ctrl+S)";
+    },
+  };
+
+  /* ========================================================================
+   * NAVEGAÇÃO, TEMA, ATALHOS
+   * ===================================================================== */
+  function irPara(vista) {
+    if (E.vista === vista) return;
+    E.vista = vista;
+    $$(".nav-item").forEach((b) => b.classList.toggle("ativo", b.dataset.vista === vista));
+    $$(".vista").forEach((s) => s.classList.toggle("ativa", s.id === "vista-" + vista));
+    if (vista === "painel") desenharPainel();
+    if (vista === "config") desenharConfig();
+    if (vista === "produtos") { grade.redesenhar(); grade.focar(); } else fecharGaveta();
+  }
+
+  function definirTema(t) {
+    E.prefs.tema = t; salvarPrefs();
+    document.documentElement.dataset.theme = t;
+    $('meta[name="theme-color"]').content = t === "claro" ? "#f4f0e6" : "#0b0b0d";
+  }
+
+  function ligarEventos() {
+    $$(".nav-item").forEach((b) => b.onclick = () => irPara(b.dataset.vista));
+    $("#btn-tema").onclick = () => definirTema(E.prefs.tema === "claro" ? "escuro" : "claro");
+    $("#sync-pill").onclick = () => (Sync.estado === "desligado" ? Sync.executar(true) : Sync.executar(true));
+    $("#btn-novo").onclick = novo;
+    $("#btn-duplicar").onclick = duplicar;
+    $("#btn-excluir").onclick = excluirSelecionados;
+    $("#btn-desfazer").onclick = desfazer;
+    $("#btn-lote").onclick = abrirLote;
+    $("#btn-substituir").onclick = abrirSubstituir;
+    $("#btn-frete").onclick = abrirFrete;
+    $("#btn-colunas").onclick = abrirColunas;
+    $("#btn-importar").onclick = importarCSV;
+    $("#btn-exportar").onclick = exportarCSV;
+    $("#btn-relatorio").onclick = relatorio;
+    $("#btn-limpar-filtros").onclick = limparFiltros;
+    $$("#vazio [data-acao]").forEach((b) => b.onclick = () => (b.dataset.acao === "novo" ? novo() : importarCSV()));
+
+    const buscar = debounce(() => { F.busca = $("#busca").value; aplicarFiltros(); }, 120);
+    $("#busca").addEventListener("input", buscar);
+    $("#busca").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); grade.focar(); }
+      if (e.key === "Escape") { $("#busca").value = ""; F.busca = ""; aplicarFiltros(); grade.focar(); }
+    });
+    for (const [id, k] of [["#f-cat", "cat"], ["#f-preco", "preco"], ["#f-lucro", "lucro"], ["#f-estoque", "estoque"]]) {
+      $(id).addEventListener("change", (e) => { F[k] = e.target.value; aplicarFiltros(); });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      const emCampo = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || grade.editando();
+      if (e.key === "Escape") {
+        if (!$("#modal-fundo").hidden) { e.preventDefault(); return fecharModal(); }
+        if (E.gavetaId && !grade.editando()) { e.preventDefault(); return fecharGaveta(); }
+      }
+      if (!$("#modal-fundo").hidden) return;
+      if (e.altKey && ["1", "2", "3"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "painel", "config"][Number(e.key) - 1]); }
+      // Ctrl+N é reservado pelo Chrome (janela nova) — Alt+N funciona sempre
+      if (e.altKey && !ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); return novo(); }
+      if (!ctrl) return;
+      const k = e.key.toLowerCase();
+      if (k === "s") { e.preventDefault(); return Sync.executar(true); }
+      if (k === "n") { e.preventDefault(); return novo(); }
+      if (k === "f") { e.preventDefault(); irPara("produtos"); return $("#busca").focus(); }
+      if (E.vista !== "produtos") return;
+      if (k === "d" && !emCampo) { e.preventDefault(); return duplicar(); }
+      if (k === "h") { e.preventDefault(); return abrirSubstituir(); }
+      if (k === "z" && !emCampo) { e.preventDefault(); return desfazer(); }
+    });
+  }
+
+  /* ========================================================================
+   * INÍCIO
+   * ===================================================================== */
+  async function iniciar() {
+    try { E.prefs = Object.assign({}, PREFS_PADRAO, JSON.parse(localStorage.getItem("duotec.prefs") || "{}")); }
+    catch (_) { E.prefs = Object.assign({}, PREFS_PADRAO); }
+    if (!E.prefs.clientId && window.DUOTEC_CLIENT_ID) E.prefs.clientId = window.DUOTEC_CLIENT_ID;
+    E.dispositivo = localStorage.getItem("duotec.dispositivo") || novoId();
+    localStorage.setItem("duotec.dispositivo", E.dispositivo);
+    definirTema(E.prefs.tema);
+
+    E.config = Object.assign(configPadrao(), await DB.lerMeta("config", {}));
+    const lista = await DB.todosProdutos();
+    for (const p of lista) E.produtos.set(p.id, p);
+    reindexarTudo();
+
+    montarFiltroCategorias();
+    criarGrade();
+    ligarFx();
+    ligarEventos();
+    aplicarFiltros();
+    grade.focar();
+    await Sync.iniciar();
+    DB.pedirPersistencia();
+
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
+    }
+    window.DuoTec = { E, Sync, aplicarFiltros, confirmarMudancas, produtoNovo, versao: VERSAO }; // para diagnóstico na consola
+  }
+
+  iniciar().catch((err) => {
+    console.error(err);
+    document.body.insertAdjacentHTML("beforeend", `<div class="toasts"><div class="toast erro">${ico("alerta")}<span>Falha ao iniciar: ${esc(err.message)}</span></div></div>`);
+  });
+})();

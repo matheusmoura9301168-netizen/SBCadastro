@@ -1,0 +1,153 @@
+// Testes do núcleo (cálculo, CSV, fusão). Rodar com:  node --test tests
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const fs = require("node:fs");
+
+const C = require("../js/calc.js");
+const CSV = require("../js/csv.js");
+const S = require("../js/sync-core.js");
+
+const perto = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
+
+test("parseNumero aceita formatos PT/BR", () => {
+  assert.equal(C.parseNumero("1.234,56"), 1234.56);
+  assert.equal(C.parseNumero("1,234.56"), 1234.56);
+  assert.equal(C.parseNumero("12,5"), 12.5);
+  assert.equal(C.parseNumero("€ 3"), 3);
+  assert.equal(C.parseNumero("R$ 30"), 30);
+  assert.equal(C.parseNumero("abc", 7), 7);
+  assert.equal(C.parseNumero("", 7), 7);
+});
+
+test("avaliarExpressao: fórmulas estilo Excel sem eval", () => {
+  assert.equal(C.avaliarExpressao("= 30 + 15"), 45);
+  assert.equal(C.avaliarExpressao("=60/6"), 10);
+  assert.equal(C.avaliarExpressao("(10+5)*2"), 30);
+  assert.equal(C.avaliarExpressao("=-3+1"), -2);
+  assert.equal(C.avaliarExpressao("2,5*2"), 5);
+  assert.equal(C.avaliarExpressao("1/0", -1), -1);
+  assert.equal(C.avaliarExpressao("alert(1)", -1), -1);
+  assert.equal(C.avaliarExpressao("2+", -1), -1);
+});
+
+test("parsePercentagem sempre em pontos percentuais", () => {
+  assert.equal(C.parsePercentagem("50"), 0.5);
+  assert.equal(C.parsePercentagem("50%"), 0.5);
+  assert.equal(C.parsePercentagem("=30+20"), 0.5);
+  assert.equal(C.parsePercentagem("12,5"), 0.125);
+  assert.equal(C.parsePercentagem("150"), 1.5);
+  assert.equal(C.parsePercentagem("", 0.4), 0.4);
+});
+
+test("calcularPreco reproduz a fórmula do sistema antigo", () => {
+  // linha real do backup: valor 30 R$, com 20%, lucro 50%, iva 85%, frete 0.2174, emb 1.5 → 14.4674 €
+  const p = { valor_real: 30, comissao: 0.2, lucro: 0.5, iva: 0.85,
+    custo_transporte: 0.21739130434782608, custo_embalagem: 1.5, iva_alfandega: 0 };
+  const r = C.calcularPreco(p, { cotacao: 6 });
+  perto(r.custo, 5);
+  perto(r.venda, 14.467391304347826);
+});
+
+test("calcularPreco usa a cotação configurada (bug antigo: era fixa em 6)", () => {
+  const p = { valor_real: 30, comissao: 0, lucro: 0, iva: 0, custo_transporte: 0, custo_embalagem: 0 };
+  perto(C.calcularPreco(p, { cotacao: 5 }).venda, 6);
+  perto(C.calcularPreco(p, { cotacao: 0 }).venda, 5); // cotação inválida → padrão 6
+});
+
+// o backup real fica fora do repositório (dados do cliente); sem ele, o teste é saltado
+const BACKUP = path.join(__dirname, "..", "..", "Backup", "backup_produtos_2026-11-28.csv");
+test("CSV antigo do Python: percentagens em fração são preservadas", { skip: !fs.existsSync(BACKUP) && "backup local ausente" }, () => {
+  const txt = fs.readFileSync(BACKUP, "utf8");
+  const { produtos, formatoAntigo } = CSV.importar(txt, C.PADROES);
+  assert.equal(formatoAntigo, true);
+  assert.equal(produtos.length, 750);
+  const p = produtos[0];
+  assert.equal(p.lucro, 0.5);
+  assert.equal(p.iva, 0.85);
+  assert.equal(p.id, ""); // ids antigos descartados
+  perto(C.calcularPreco(p, { cotacao: 6 }).venda, 14.467391304347826);
+});
+
+test("CSV novo: exportar → importar mantém os valores e o id", () => {
+  const orig = C.normalizarProduto({ id: "abc12345xyz", nome: 'Colar "Ouro"; fino', tipo: "Colar",
+    valor_real: 123.45, lucro: 1.25, comissao: 0.4, iva: 0.85, quantidade: 3,
+    observacao: "linha1\nlinha2" });
+  const txt = CSV.exportar([orig], C.PADROES);
+  const { produtos } = CSV.importar(txt, C.PADROES);
+  assert.equal(produtos.length, 1);
+  const p = produtos[0];
+  assert.equal(p.id, "abc12345xyz");
+  assert.equal(p.nome, orig.nome);
+  assert.equal(p.observacao, orig.observacao);
+  assert.equal(p.lucro, 1.25);
+  assert.equal(p.valor_real, 123.45);
+  assert.equal(p.quantidade, 3);
+});
+
+test("CSV genérico com vírgula e percentagens digitadas", () => {
+  const txt = "Produto,Categoria,Valor,Lucro,Estoque\nAnel Prata,Anel,\"45,90\",60,2\n,,,,\n";
+  const { produtos, ignoradas } = CSV.importar(txt, C.PADROES);
+  assert.equal(produtos.length, 1);
+  assert.equal(ignoradas, 0);
+  assert.equal(produtos[0].valor_real, 45.9);
+  assert.equal(produtos[0].lucro, 0.6);
+  assert.equal(produtos[0].comissao, C.PADROES.comissao);
+});
+
+test("CSV: aspas soltas no meio do campo ficam como texto", () => {
+  const linhas = CSV.parseCSV('nome;obs\nAnel;medida 5" grande\n"A; B";"diz ""olá"""\n');
+  assert.deepEqual(linhas[1], ["Anel", 'medida 5" grande']);
+  assert.deepEqual(linhas[2], ["A; B", 'diz "olá"']);
+});
+
+test("fusão: vence o mais recente e lápides propagam exclusões", () => {
+  const agora = 1_800_000_000_000;
+  const local = [
+    { id: "a", nome: "A local", atualizadoEm: 200 + agora },
+    { id: "b", nome: "B", atualizadoEm: 100 + agora },
+    { id: "c", nome: "C só local", atualizadoEm: 50 + agora },
+  ];
+  const remoto = [
+    { id: "a", nome: "A remoto", atualizadoEm: 100 + agora },
+    { id: "b", excluido: true, atualizadoEm: 300 + agora },
+    { id: "d", nome: "D só remoto", atualizadoEm: 10 + agora },
+  ];
+  const r = S.fundirProdutos(local, remoto, agora + 1000);
+  const porId = Object.fromEntries(r.produtos.map((p) => [p.id, p]));
+  assert.equal(porId.a.nome, "A local");
+  assert.equal(porId.b.excluido, true);
+  assert.ok(porId.c && porId.d);
+  assert.deepEqual(r.paraGravarLocal.map((p) => p.id).sort(), ["b", "d"]);
+  assert.equal(r.remotoDesatualizado, true);
+});
+
+test("fusão: nada muda quando os dois lados são iguais", () => {
+  const lista = [{ id: "a", nome: "A", atualizadoEm: 5 }];
+  const r = S.fundirProdutos(lista, JSON.parse(JSON.stringify(lista)), 10);
+  assert.equal(r.paraGravarLocal.length, 0);
+  assert.equal(r.remotoDesatualizado, false);
+});
+
+test("fusão: lápides expiradas são removidas", () => {
+  const agora = Date.now();
+  const velho = agora - (S.LAPIDE_DIAS + 1) * 86400000;
+  const r = S.fundirProdutos([{ id: "x", excluido: true, atualizadoEm: velho }], [], agora);
+  assert.equal(r.produtos.length, 0);
+  assert.deepEqual(r.paraApagarLocal, ["x"]);
+});
+
+test("fusão é simétrica (3 PCs chegam ao mesmo resultado)", () => {
+  const a = [{ id: "1", nome: "x", atualizadoEm: 10, dispositivo: "pc-a" }];
+  const b = [{ id: "1", nome: "y", atualizadoEm: 10, dispositivo: "pc-b" }];
+  const r1 = S.fundirProdutos(a, b).produtos[0];
+  const r2 = S.fundirProdutos(b, a).produtos[0];
+  assert.deepEqual(r1, r2);
+});
+
+test("pacote do Drive valida formato", () => {
+  const pac = S.montarPacote([{ id: "1" }], { atualizadoEm: 1 });
+  assert.equal(S.lerPacote(JSON.stringify(pac)).produtos.length, 1);
+  assert.throws(() => S.lerPacote('{"x":1}'));
+  assert.throws(() => S.lerPacote({ app: "DuoTec", formato: 99, produtos: [] }));
+});
