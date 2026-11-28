@@ -1,10 +1,11 @@
 /* SBCadastro — service worker: guarda o app no PC para abrir sem internet.
  * Ao publicar uma versão nova, aumente VERSAO para os PCs atualizarem. */
-const VERSAO = "sbcadastro-v2.2.0";
+const VERSAO = "sbcadastro-v2.3.0";
 const ARQUIVOS = [
   "./", "index.html", "css/app.css", "manifest.webmanifest",
   "js/config.js", "js/calc.js", "js/csv.js", "js/sync-core.js", "js/maletas.js", "js/db.js", "js/drive.js", "js/grid.js", "js/app.js",
-  "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
+  "icons/icon-192.png", "icons/icon-512.png", "icons/favicon-32.png", "icons/favicon-64.png",
+  "icons/marca-escuro.png", "icons/marca-claro.png", "icons/logo-impressao.png",
 ];
 
 self.addEventListener("install", (e) => {

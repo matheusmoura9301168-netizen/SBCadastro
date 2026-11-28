@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.2.0";
+  const VERSAO = "2.3.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1017,25 +1017,31 @@
       F.estoque && (F.estoque === "com" ? "em estoque" : "esgotados")].filter(Boolean).join(", ");
     const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório de inventário — SBCadastro</title><style>
       body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
-      header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:8px}
+      header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:8px}
+      header .logo{height:64px;order:2}
       h1{font:600 26px Georgia,serif;margin:0;color:#8a6812} header p{margin:0;color:#555}
       h2{font:600 16px Georgia,serif;margin:22px 0 6px;color:#8a6812} h2 small{font:400 11px system-ui;color:#777}
       table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;border-bottom:1px solid #e5dfd0;text-align:left}
       th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#666} .n{text-align:right;font-variant-numeric:tabular-nums}
       tfoot td{font-weight:600;border-bottom:0} .resumo{display:flex;gap:28px;margin:14px 0 4px} .resumo b{display:block;font:600 20px Georgia,serif;color:#8a6812}
       @page{margin:14mm} tr{break-inside:avoid}</style></head><body>
-      <header><div><h1>SBCadastro · Relatório de inventário</h1><p>${esc(dataHora(agora()))}${filtros ? " · filtro: " + esc(filtros) : ""}</p></div></header>
+      <header><img class="logo" src="${LOGO_IMPRESSAO()}" alt="Santa Beleza"><div><h1>Relatório de inventário</h1><p>${esc(dataHora(agora()))}${filtros ? " · filtro: " + esc(filtros) : ""}</p></div></header>
       <div class="resumo"><div>Produtos<b>${fmtInt.format(lista.length)}</b></div><div>Peças<b>${fmtInt.format(totalPecas)}</b></div><div>Valor do estoque<b>${esc(C.formatarEuro(totalValor))}</b></div></div>
       ${corpo}</body></html>`;
     imprimirHtml(html);
   }
+
+  const LOGO_IMPRESSAO = () => new URL("icons/logo-impressao.png", location.href).href;
 
   function imprimirHtml(html) {
     const fr = document.createElement("iframe");
     fr.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
     document.body.appendChild(fr);
     fr.contentDocument.open(); fr.contentDocument.write(html); fr.contentDocument.close();
-    setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 1500); }, 150);
+    // espera a logo carregar antes de abrir a impressão
+    const imgs = [...fr.contentDocument.images];
+    Promise.all(imgs.map((i) => (i.complete ? 0 : new Promise((ok) => { i.onload = i.onerror = ok; setTimeout(ok, 3000); }))))
+      .then(() => setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 1500); }, 100));
   }
 
   /* ========================================================================
@@ -1543,13 +1549,14 @@
     const contato = [r.telefone, r.email, r.cidade, r.documento && `Doc. ${r.documento}`].filter(Boolean).map(esc).join(" · ");
     imprimirHtml(`<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Maleta — ${esc(r.nome)}</title><style>
       body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
-      header{border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:14px}
+      header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:14px}
+      header .logo{height:64px;order:2}
       h1{font:600 24px Georgia,serif;margin:0;color:#8a6812} header p{margin:2px 0 0;color:#555}
       table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;border-bottom:1px solid #e5dfd0;text-align:left}
       th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#666} .n{text-align:right;font-variant-numeric:tabular-nums}
       tfoot td{font-weight:600;border-bottom:0} .ass{display:flex;gap:40px;margin-top:60px} .ass div{flex:1;border-top:1px solid #333;padding-top:6px;color:#444}
       @page{margin:14mm} tr{break-inside:avoid}</style></head><body>
-      <header><h1>SBCadastro · Maleta de ${esc(r.nome)}</h1><p>${contato}${contato ? " · " : ""}${esc(dataHora(agora()))}</p></header>
+      <header><img class="logo" src="${LOGO_IMPRESSAO()}" alt="Santa Beleza"><div><h1>Maleta de ${esc(r.nome)}</h1><p>${contato}${contato ? " · " : ""}${esc(dataHora(agora()))}</p></div></header>
       <table><thead><tr><th>Código</th><th>Produto</th><th>Categoria</th><th class="n">Qtd.</th><th class="n">Preço</th><th class="n">Total</th></tr></thead>
       <tbody>${linhas}</tbody><tfoot><tr><td></td><td>${itens.length} produto(s)</td><td></td><td class="n">${pecas}</td><td></td><td class="n">${esc(C.formatarEuro(total))}</td></tr></tfoot></table>
       <div class="ass"><div>Entregue por</div><div>Recebido por (${esc(r.nome)})</div></div></body></html>`);
