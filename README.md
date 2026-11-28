@@ -23,7 +23,7 @@ A coluna **Estoque geral** são as peças guardadas na loja. A coluna **Em malet
 |---|---|
 | **Adicionar produtos** à maleta | As peças saem do estoque geral e entram na maleta. Não deixa enviar mais do que há no estoque. Na pesquisa, o código exato + Enter põe 1 peça. |
 | **Devolver** (ou **Devolver tudo**) | As peças saem da maleta e voltam ao estoque geral. |
-| **Vendeu** | As peças saem da maleta e a venda fica registada com o preço. O preço pode ser ajustado, por exemplo para um desconto. |
+| **Conferência** | Estar na maleta não significa estar vendido. Com o revendedor, marque na maleta as peças que ele diz que vendeu (e quantas, se tiver mais de uma) e clique em **Registar como vendidas**. As peças não marcadas continuam na maleta. A venda fica registada com o preço de venda atual. |
 | **Registar acerto pago** | Fecha as vendas em aberto. A receber = vendido − comissão do revendedor. |
 | **Romaneio** | Imprime a lista da maleta com espaço para as assinaturas. |
 

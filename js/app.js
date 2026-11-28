@@ -1119,20 +1119,30 @@
             ${itens.length ? `<button class="btn pequeno" data-r="devolver-tudo">${ico("desfazer")}<span>Devolver tudo</span></button>` : ""}
             <button class="btn ouro pequeno" data-r="adicionar">${ico("mais")}<span>Adicionar produtos</span></button>
           </div></div>
-        ${itens.length ? `<div class="tabela-box"><table class="tabela">
-          <thead><tr><th>Código</th><th>Produto</th><th class="c">Qtd.</th><th class="n">Preço</th><th class="n">Total</th><th></th></tr></thead>
+        ${itens.length ? `<p class="ajuda conf-ajuda">Conferência: marque as peças que o revendedor diz que <b>vendeu</b> (e quantas, se tiver mais de uma).
+            As que não forem marcadas continuam na maleta.</p>
+          <div class="tabela-box"><table class="tabela conferencia">
+          <thead><tr><th class="sel"><input type="checkbox" id="conf-todos" title="Marcar todas"></th><th>Código</th><th>Produto</th><th class="c">Na maleta</th>
+            <th class="c">Vendidas</th><th class="n">Preço</th><th class="n">Total</th><th></th></tr></thead>
           <tbody>${itens.map(({ id, q, p }) => {
             const vivo = p && !p.excluido, pr = vivo ? precoDe(id) : 0;
-            return `<tr${vivo ? "" : ' class="morto"'}>
+            return `<tr data-pid="${esc(id)}" data-q="${q}"${vivo ? "" : ' class="morto"'}>
+              <td class="sel"><input type="checkbox" class="conf-cx" aria-label="Vendida"></td>
               <td class="cod">${esc(p ? (p.codigo || p.codigo_fabri || "—") : "—")}</td>
               <td>${esc(p ? p.nome : "Produto removido")}${vivo ? "" : ' <span class="etiqueta">excluído</span>'}</td>
               <td class="c"><b>${fmtInt.format(q)}</b></td>
+              <td class="c"><input class="campo conf-qtd" inputmode="numeric" placeholder="0" aria-label="Peças vendidas" ${q === 1 ? "readonly tabindex=\"-1\"" : ""}></td>
               <td class="n">${vivo ? eur(pr) : "—"}</td><td class="n">${vivo ? eur(pr * q) : "—"}</td>
-              <td class="acoes"><button class="btn pequeno" data-vender="${esc(id)}" title="Registar venda">${ico("check")}<span>Vendeu</span></button>
-                <button class="btn pequeno fantasma" data-devolver="${esc(id)}" title="Devolver ao estoque geral">${ico("desfazer")}<span>Devolver</span></button></td></tr>`;
+              <td class="acoes"><button class="btn pequeno fantasma" data-devolver="${esc(id)}" title="Devolver ao estoque geral">${ico("desfazer")}<span>Devolver</span></button></td></tr>`;
           }).join("")}</tbody>
-          <tfoot><tr><td></td><td>Total</td><td class="c">${fmtInt.format(t.pecas)}</td><td></td><td class="n">${eur(t.valor)}</td><td></td></tr></tfoot>
-        </table></div>`
+          <tfoot><tr><td></td><td></td><td>Total</td><td class="c">${fmtInt.format(t.pecas)}</td><td></td><td></td><td class="n">${eur(t.valor)}</td><td></td></tr></tfoot>
+        </table></div>
+        <div class="conf-barra" id="conf-barra" hidden>
+          <span id="conf-txt"></span>
+          <button class="btn fantasma pequeno" data-r="conf-limpar">Limpar</button>
+          <button class="btn pequeno" data-r="conf-devolver">${ico("desfazer")}<span>Devolver marcadas</span></button>
+          <button class="btn ouro pequeno" data-r="conf-vender">${ico("check")}<span>Registar como vendidas</span></button>
+        </div>`
         : `<p class="nada">A maleta está vazia. Clique em <b>Adicionar produtos</b> para escolher as peças do estoque geral.</p>`}
       </div>
 
@@ -1143,7 +1153,7 @@
               <div><small>Comissão (${esc(C.formatarPct(r.comissao || 0))})</small><b>${eur(a.comissao)}</b></div>
               <div class="ouro"><small>A receber</small><b>${eur(a.aReceber)}</b></div></div>
             <div class="linha-acoes"><button class="btn ouro pequeno" data-r="acerto">${ico("check")}<span>Registar acerto pago</span></button></div>`
-          : `<p class="nada">Nenhuma venda em aberto. Quando o revendedor vender uma peça, clique em <b>Vendeu</b> na maleta.</p>`}
+          : `<p class="nada">Nenhuma venda em aberto. Na conferência, marque na maleta as peças que o revendedor vendeu.</p>`}
         </div>
         <div class="cartao vidro"><h3>Histórico <small>últimos movimentos</small></h3>
           <div class="historico">${hist.length ? hist.map((m) => `<div>
@@ -1161,10 +1171,95 @@
       adicionar: () => abrirAdicionar(r.id),
       "devolver-tudo": () => devolverTudo(r),
       acerto: () => registrarAcerto(r),
+      "conf-limpar": () => { $$("tr[data-pid]", box).forEach((tr) => definirConf(tr, 0)); atualizarConf(box); },
+      "conf-vender": () => concluirConferencia(r.id, "venda", marcadas(box)),
+      "conf-devolver": () => concluirConferencia(r.id, "devolucao", marcadas(box)),
     };
     $$("[data-r]", box).forEach((b) => b.onclick = acoes[b.dataset.r]);
-    $$("[data-vender]", box).forEach((b) => b.onclick = () => abrirMovItem("venda", r.id, b.dataset.vender));
     $$("[data-devolver]", box).forEach((b) => b.onclick = () => abrirMovItem("devolucao", r.id, b.dataset.devolver));
+    ligarConferencia(box);
+  }
+
+  /* ---------- conferência da maleta: marcar o que foi vendido ---------- */
+  function definirConf(tr, n) {
+    const q = Number(tr.dataset.q);
+    n = Math.max(0, Math.min(q, Math.trunc(Number(n) || 0)));
+    $(".conf-qtd", tr).value = n ? String(n) : "";
+    $(".conf-cx", tr).checked = n > 0;
+    tr.classList.toggle("marcada", n > 0);
+    return n;
+  }
+
+  /** [{ id, n }] das linhas marcadas. */
+  function marcadas(box) {
+    return $$("tr[data-pid]", box).map((tr) => ({ id: tr.dataset.pid, n: Math.trunc(Number($(".conf-qtd", tr).value) || 0) })).filter((x) => x.n > 0);
+  }
+
+  function atualizarConf(box) {
+    const m = marcadas(box);
+    const barra = $("#conf-barra", box);
+    if (!barra) return;
+    const pecas = m.reduce((s, x) => s + x.n, 0);
+    const valor = m.reduce((s, x) => { const p = E.produtos.get(x.id); return s + (p && !p.excluido ? C.arred(precoDe(x.id), 2) * x.n : 0); }, 0);
+    barra.hidden = !m.length;
+    $("#conf-txt", box).innerHTML = `<b>${fmtInt.format(pecas)}</b> peça(s) marcada(s) em ${fmtInt.format(m.length)} produto(s) · <b>${esc(C.formatarEuro(valor))}</b>`;
+    const linhas = $$("tr[data-pid]", box);
+    const todos = $("#conf-todos", box);
+    todos.checked = m.length === linhas.length;
+    todos.indeterminate = m.length > 0 && m.length < linhas.length;
+  }
+
+  function ligarConferencia(box) {
+    const tab = $(".conferencia", box);
+    if (!tab) return;
+    tab.addEventListener("change", (e) => {
+      const tr = e.target.closest("tr[data-pid]");
+      if (e.target.id === "conf-todos") { $$("tr[data-pid]", tab).forEach((l) => definirConf(l, e.target.checked ? l.dataset.q : 0)); }
+      else if (tr && e.target.classList.contains("conf-cx")) definirConf(tr, e.target.checked ? tr.dataset.q : 0);
+      else if (tr && e.target.classList.contains("conf-qtd")) definirConf(tr, e.target.value);
+      atualizarConf(box);
+    });
+    tab.addEventListener("input", (e) => {
+      if (!e.target.classList.contains("conf-qtd")) return;
+      const tr = e.target.closest("tr[data-pid]");
+      const n = Math.trunc(Number(e.target.value) || 0);
+      $(".conf-cx", tr).checked = n > 0; tr.classList.toggle("marcada", n > 0);
+      atualizarConf(box);
+    });
+    // clicar na linha (fora dos botões/campos) marca ou desmarca a peça inteira
+    tab.addEventListener("click", (e) => {
+      const tr = e.target.closest("tbody tr[data-pid]");
+      if (!tr || e.target.closest("input, button")) return;
+      definirConf(tr, $(".conf-cx", tr).checked ? 0 : tr.dataset.q);
+      atualizarConf(box);
+    });
+  }
+
+  async function concluirConferencia(revId, tipo, lista) {
+    if (!lista.length) return;
+    const r = E.revendedores.get(revId);
+    const venda = tipo === "venda";
+    const pecas = lista.reduce((s, x) => s + x.n, 0);
+    const valor = lista.reduce((s, x) => { const p = E.produtos.get(x.id); return s + (p && !p.excluido ? C.arred(precoDe(x.id), 2) * x.n : 0); }, 0);
+    const linhas = lista.map((x) => { const p = E.produtos.get(x.id); return `<li>${x.n}× ${esc(p ? p.nome : "Produto removido")}</li>`; }).join("");
+    const ok = await confirmar({
+      titulo: venda ? "Registar vendas" : "Devolver ao estoque geral", icone: venda ? "check" : "desfazer", botao: venda ? "Registar vendas" : "Devolver",
+      texto: venda
+        ? `Registar <b>${fmtInt.format(pecas)} peça(s)</b> como vendidas por <b>${esc(r.nome)}</b>, no total de <b>${esc(C.formatarEuro(valor))}</b>?<ul class="conf-lista">${linhas}</ul>As restantes continuam na maleta.`
+        : `Devolver <b>${fmtInt.format(pecas)} peça(s)</b> da maleta de <b>${esc(r.nome)}</b> ao estoque geral?<ul class="conf-lista">${linhas}</ul>`,
+    });
+    if (!ok) return;
+    let rev = E.revendedores.get(revId);
+    const ops = [];
+    try {
+      for (const { id, n } of lista) {
+        const p = E.produtos.get(id);
+        const o = venda ? M.vender(rev, id, p, n, p && !p.excluido ? C.arred(precoDe(id), 2) : 0, ctxMov()) : M.devolver(rev, id, p, n, ctxMov());
+        rev = o.rev; ops.push(o);
+      }
+    } catch (err) { return toast(err.message, "erro"); }
+    await registrarMaleta(rev, ops);
+    toast(venda ? `${fmtInt.format(pecas)} peça(s) registada(s) como vendidas` : `${fmtInt.format(pecas)} peça(s) devolvida(s) ao estoque geral`, "ok");
   }
 
   function editarRevendedor(id) {

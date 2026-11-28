@@ -437,9 +437,9 @@ select.g-editor { height: auto; }
 .tabela tr.morto td { color: var(--texto-3); }
 .rev-baixo { display: grid; grid-template-columns: 1fr 1.25fr; gap: 12px; }
 .acerto { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.acerto div { padding: 10px 12px; border-radius: 12px; background: var(--campo); border: 1px solid var(--campo-borda); display: flex; flex-direction: column; min-width: 0; }
+.acerto div { padding: 10px 12px; border-radius: 12px; background: var(--campo); border: 1px solid var(--campo-borda); display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
 .acerto small { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--texto-3); }
-.acerto b { font: 600 19px var(--fonte-marca); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acerto b { font: 600 clamp(14px, 17cqi, 19px) var(--fonte-marca); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .acerto span { font-size: 11.5px; color: var(--texto-3); }
 .acerto .ouro { background: var(--ouro-fundo); border-color: var(--ouro-borda); }
 .acerto .ouro b { color: var(--ouro); }
@@ -501,3 +501,19 @@ select.g-editor { height: auto; }
   .ad-item { grid-template-columns: 1fr 56px 56px 36px; }
   .ad-cod, .ad-qtd { display: none; }
 }
+
+/* conferência da maleta (marcar o que foi vendido) */
+.conf-ajuda { margin: -4px 0 0; color: var(--texto-3); font-size: 12.5px; }
+.tabela .sel { width: 34px; text-align: center; padding-right: 0; }
+.tabela .sel input { width: 17px; height: 17px; accent-color: var(--ouro); margin: 0; cursor: pointer; vertical-align: middle; }
+.conferencia tbody tr { cursor: pointer; }
+.conferencia tbody tr.marcada td { background: var(--ouro-fundo); }
+.conferencia tbody tr.marcada td:first-child { box-shadow: inset 3px 0 0 var(--ouro); }
+.conf-qtd { width: 58px; height: 30px; text-align: center; padding: 0 4px; }
+.conf-qtd[readonly] { pointer-events: none; opacity: .85; }
+.conf-barra { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px;
+  background: var(--ouro-fundo); border: 1px solid var(--ouro-borda); position: sticky; bottom: 0; animation: entra 160ms ease both; }
+.conf-barra[hidden] { display: none; }
+.conf-barra span { margin-right: auto; font-size: 13px; }
+.conf-barra b { color: var(--ouro); }
+.conf-lista { margin: 8px 0 10px; padding-left: 20px; max-height: 180px; overflow: auto; color: var(--texto-2); font-size: 13px; }
