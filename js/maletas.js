@@ -116,6 +116,29 @@
     return { desde: ultimo, vendas, pecas, vendido, comissao, aReceber: vendido - comissao };
   }
 
+  /** Data do último acerto pago deste revendedor (0 se nunca houve). */
+  function ultimoAcerto(movs, rev) {
+    return movs.filter((m) => m.revendedorId === rev.id && m.tipo === "acerto" && !m.excluido).reduce((a, m) => Math.max(a, m.em), 0);
+  }
+
+  /** A venda ainda pode ser desfeita? (só as que não entraram num acerto pago) */
+  function podeDesfazer(mov, movs, rev) {
+    return !!mov && mov.tipo === "venda" && !mov.excluido && mov.revendedorId === rev.id && mov.em > ultimoAcerto(movs, rev);
+  }
+
+  /**
+   * Desfaz uma venda marcada por engano: as peças voltam para a maleta e a venda
+   * fica anulada (excluido = true, para os outros PCs também a anularem).
+   */
+  function desfazerVenda(rev, mov, movs, ctx) {
+    if (!mov || mov.tipo !== "venda" || mov.excluido) throw new Error("Essa venda já não existe.");
+    if (!podeDesfazer(mov, movs, rev)) throw new Error("Essa venda já entrou num acerto pago e não pode ser desfeita.");
+    return {
+      rev: comMaleta(rev, mov.produtoId, qtdNaMaleta(rev, mov.produtoId) + (Number(mov.qtd) || 0)),
+      mov: Object.assign({}, mov, { excluido: true, desfeitoEm: ctx.agora, atualizadoEm: ctx.agora, dispositivo: ctx.dispositivo || "" }),
+    };
+  }
+
   function fecharAcerto(rev, a, ctx) {
     return movimento(ctx, "acerto", rev, null, a.pecas, { total: a.vendido, comissao: a.comissao, aReceber: a.aReceber });
   }
@@ -196,7 +219,7 @@
     return out;
   }
 
-  const api = { TIPOS, qtdNaMaleta, enviar, devolver, vender, emMaletas, totaisMaleta, acerto, fecharAcerto,
+  const api = { TIPOS, qtdNaMaleta, enviar, devolver, vender, emMaletas, totaisMaleta, acerto, fecharAcerto, ultimoAcerto, podeDesfazer, desfazerVenda,
     vendasNoPeriodo, resumoVendas, pecasNasMaletas };
   root.SBMaleta = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

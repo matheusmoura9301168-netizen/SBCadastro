@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.6.0";
+  const VERSAO = "2.6.1";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1148,7 +1148,7 @@
    * ===================================================================== */
   const ctxMov = () => ({ agora: agora(), dispositivo: E.dispositivo, novoId });
   const iniciais = (n) => String(n || "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join("").toUpperCase() || "?";
-  const movsDe = (id) => [...E.movimentos.values()].filter((m) => m.revendedorId === id).sort((a, b) => b.em - a.em);
+  const movsDe = (id) => [...E.movimentos.values()].filter((m) => m.revendedorId === id && !m.excluido).sort((a, b) => b.em - a.em);
   const itensMaleta = (r) => Object.entries(r.maleta || {}).filter(([, q]) => q > 0).map(([id, q]) => ({ id, q, p: E.produtos.get(id) }))
     .sort((x, y) => colator.compare(x.p ? x.p.nome : "~", y.p ? y.p.nome : "~"));
 
@@ -1247,6 +1247,7 @@
     const a = M.acerto([...E.movimentos.values()], r);
     const itens = itensMaleta(r);
     const hist = movsDe(r.id).slice(0, 40);
+    const todosMovs = [...E.movimentos.values()];
     const eur = (x) => esc(C.formatarEuro(x || 0));
     const tel = String(r.telefone || "").replace(/[^\d+]/g, "");
     const contato = [r.telefone && (tel ? `<a class="tel" href="tel:${esc(tel)}">${esc(r.telefone)}</a>` : esc(r.telefone)),
@@ -1321,6 +1322,7 @@
             <span class="tipo t-${esc(m.tipo)}">${esc(M.TIPOS[m.tipo] || m.tipo)}</span>
             <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}`}</span>
             <b>${m.tipo === "venda" || m.tipo === "acerto" ? eur(m.total) : ""}</b>
+            ${M.podeDesfazer(m, todosMovs, r) ? `<button class="btn fantasma pequeno h-desfazer" data-desfazer-venda="${esc(m.id)}" title="Desfazer esta venda: as peças voltam para a maleta">${ico("desfazer")}<span>Desfazer</span></button>` : "<i></i>"}
             <small>${esc(dataHora(m.em))}</small></div>`).join("") : `<p class="nada">Sem movimentos ainda.</p>`}</div>
         </div>
       </div>`;
@@ -1338,6 +1340,7 @@
     };
     $$("[data-r]", box).forEach((b) => b.onclick = acoes[b.dataset.r]);
     $$("[data-devolver]", box).forEach((b) => b.onclick = () => abrirMovItem("devolucao", r.id, b.dataset.devolver));
+    $$("[data-desfazer-venda]", box).forEach((b) => b.onclick = () => desfazerVendas(r.id, [b.dataset.desfazerVenda]));
     ligarConferencia(box);
   }
 
@@ -1396,6 +1399,30 @@
     });
   }
 
+  /** Desfaz vendas marcadas por engano: as peças voltam para a maleta do revendedor. */
+  async function desfazerVendas(revId, ids, semPerguntar) {
+    const r = E.revendedores.get(revId);
+    const movs = ids.map((id) => E.movimentos.get(id)).filter((m) => m && !m.excluido);
+    if (!r || !movs.length) return;
+    if (!semPerguntar) {
+      const pecas = movs.reduce((s, m) => s + m.qtd, 0), total = movs.reduce((s, m) => s + (Number(m.total) || 0), 0);
+      const ok = await confirmar({
+        titulo: "Desfazer venda", icone: "desfazer", botao: "Desfazer venda",
+        texto: `Anular a venda de <b>${movs.map((m) => `${fmtInt.format(m.qtd)}× ${esc(m.nome)}`).join(", ")}</b> (${esc(C.formatarEuro(total))})?<br><br>`
+          + `${pecas > 1 ? "As peças voltam" : "A peça volta"} para a maleta de <b>${esc(r.nome)}</b> e deixa${pecas > 1 ? "m" : ""} de contar no acerto.`,
+      });
+      if (!ok) return;
+    }
+    let rev = r;
+    const ops = [];
+    try {
+      const todos = [...E.movimentos.values()];
+      for (const m of movs) { const o = M.desfazerVenda(rev, m, todos, ctxMov()); rev = o.rev; ops.push(o); }
+    } catch (err) { return toast(err.message, "erro"); }
+    await registrarMaleta(rev, ops);
+    toast(ops.length > 1 ? `${ops.length} vendas desfeitas — as peças voltaram para a maleta` : "Venda desfeita — a peça voltou para a maleta", "ok");
+  }
+
   async function concluirConferencia(revId, tipo, lista) {
     if (!lista.length) return;
     const r = E.revendedores.get(revId);
@@ -1420,7 +1447,9 @@
       }
     } catch (err) { return toast(err.message, "erro"); }
     await registrarMaleta(rev, ops);
-    toast(venda ? `${fmtInt.format(pecas)} peça(s) registada(s) como vendidas` : `${fmtInt.format(pecas)} peça(s) devolvida(s) ao estoque geral`, "ok");
+    if (venda) toast(`${fmtInt.format(pecas)} peça(s) registada(s) como vendidas`, "ok",
+      { texto: "Desfazer", fn: () => desfazerVendas(revId, ops.map((o) => o.mov.id), true) });
+    else toast(`${fmtInt.format(pecas)} peça(s) devolvida(s) ao estoque geral`, "ok");
   }
 
   function editarRevendedor(id) {

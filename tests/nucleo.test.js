@@ -262,3 +262,25 @@ test("produto: lista de fotos (máx. 6) e leitura do formato antigo com uma foto
   assert.equal(C.normalizarProduto({ nome: "a", fotos: ["1", "2", "3", "4", "5", "6", "7"] }).fotos.length, 6);
   assert.equal("foto" in C.normalizarProduto({ nome: "a", foto: "abc" }), false);
 });
+
+test("maleta: desfazer venda devolve a peça à maleta e sai do acerto; não desfaz depois do acerto pago", () => {
+  let rev = { id: "r1", nome: "Bruna", comissao: 0.5, maleta: { p1: 1 } };
+  const p = { id: "p1", nome: "BR ARCO", quantidade: 0 };
+  const v = MAL.vender(rev, "p1", p, 1, 9.9, ctx(2000));
+  rev = v.rev;
+  assert.equal(MAL.qtdNaMaleta(rev, "p1"), 0);
+  let movs = [v.mov];
+  assert.equal(MAL.acerto(movs, rev).vendido, 9.9);
+  assert.equal(MAL.podeDesfazer(v.mov, movs, rev), true);
+  const d = MAL.desfazerVenda(rev, v.mov, movs, ctx(3000));
+  assert.equal(MAL.qtdNaMaleta(d.rev, "p1"), 1);
+  assert.equal(d.mov.excluido, true);
+  movs = [d.mov];
+  assert.equal(MAL.acerto(movs, d.rev).vendido, 0);
+  assert.throws(() => MAL.desfazerVenda(d.rev, d.mov, movs, ctx(4000)));
+  // depois de um acerto pago, a venda fica fechada
+  const v2 = MAL.vender(d.rev, "p1", p, 1, 9.9, ctx(5000));
+  const ac = MAL.fecharAcerto(v2.rev, MAL.acerto([v2.mov], v2.rev), ctx(6000));
+  assert.equal(MAL.podeDesfazer(v2.mov, [v2.mov, ac], v2.rev), false);
+  assert.throws(() => MAL.desfazerVenda(v2.rev, v2.mov, [v2.mov, ac], ctx(7000)), /acerto/);
+});
