@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.3.1";
+  const VERSAO = "2.4.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1691,6 +1691,7 @@
     const pct = (k) => esc(numEdicao(c[k] * 100));
     const eur = (k) => esc(numEdicao(c[k]));
     const ficheiro = location.protocol === "file:";
+    const comp = Drive.compartilhado();
     $("#vista-config").innerHTML = `
       <header class="topo"><div class="titulo"><h1>Configurações</h1><p>Fórmula, aparência, sincronização e dados</p></div></header>
       <div class="cfg">
@@ -1735,6 +1736,10 @@
             <button class="btn ouro" id="c-sync">${ico("sync")}<span>${Drive.temToken() ? "Sincronizar agora" : "Conectar e sincronizar"}</span></button>
             ${Drive.temToken() ? `<button class="btn fantasma" id="c-sair">${ico("nuvem-off")}<span>Desligar</span></button>` : ""}
           </div>
+          ${comp ? `<div class="aviso info">${ico("pessoas")}<span>Usando os dados compartilhados por <b>${esc(comp.dono || "outra conta")}</b>. Os backups desta conta ficam na pasta SBCadastro/Backups dela.</span></div>
+          <div class="linha-acoes"><button class="btn fantasma" id="c-desvincular">${ico("x")}<span>Desvincular dados compartilhados</span></button></div>`
+          : `<p class="ajuda">Outra conta Google compartilhou a pasta SBCadastro com você?</p>
+          <div class="linha-acoes"><button class="btn" id="c-compartilhado">${ico("pessoas")}<span>Usar dados compartilhados…</span></button></div>`}
         </div>
 
         <div class="cartao vidro">
@@ -1795,12 +1800,53 @@
       E.prefs.clientId = $("#c-client", v).value.trim(); salvarPrefs(); Drive.configurar(E.prefs.clientId);
       await Sync.executar(true); desenharConfig();
     };
+    if ($("#c-compartilhado", v)) $("#c-compartilhado", v).onclick = usarCompartilhado;
+    if ($("#c-desvincular", v)) $("#c-desvincular", v).onclick = desvincularCompartilhado;
     if ($("#c-sair", v)) $("#c-sair", v).onclick = () => { Drive.desconectar(); Sync.definirEstado("pronto"); desenharConfig(); toast("Drive desligado neste PC. Os dados continuam guardados aqui."); };
     $("#c-exp-json", v).onclick = exportarJSON;
     $("#c-imp-json", v).onclick = restaurarJSON;
     $("#c-exp-csv", v).onclick = () => { const vis = E.visiveis; E.visiveis = []; exportarCSV(); E.visiveis = vis; };
     $("#c-imp-csv", v).onclick = importarCSV;
     $("#c-zerar", v).onclick = zerarTudo;
+  }
+
+  async function usarCompartilhado() {
+    if (location.protocol === "file:") return toast("Abra pelo endereço do site para usar o Google Drive.", "erro");
+    E.prefs.clientId = ($("#c-client") ? $("#c-client").value.trim() : E.prefs.clientId); salvarPrefs(); Drive.configurar(E.prefs.clientId);
+    if (!Drive.configurado()) return toast("Cole primeiro o ID do cliente OAuth do Google.", "erro");
+    const ok = await confirmar({
+      titulo: "Usar dados compartilhados",
+      texto: `Use isto quando o dono do sistema compartilhou com você a pasta <b>SBCadastro</b> do Google Drive dele, como <b>Editor</b>.<br><br>
+        1. Entre com a <b>sua</b> conta Google.<br>2. No seletor, abra <b>Compartilhados comigo → SBCadastro</b> e escolha <b>sbcadastro-dados.json</b>.<br><br>
+        O que já estiver neste PC é juntado aos dados compartilhados.`,
+      botao: "Escolher arquivo",
+    });
+    if (!ok) return;
+    try {
+      const c = await Drive.escolherCompartilhado(window.SBCADASTRO_API_KEY || "");
+      if (!c) return;
+      Sync.meta.modificadoEm = null; Sync.meta.sujo = true; await DB.gravarMeta("sync", Sync.meta);
+      await Sync.executar(true);
+      toast(`Vinculado aos dados de ${c.dono || "outra conta"}`, "ok");
+    } catch (err) {
+      console.warn("compartilhado", err);
+      toast(err.message || String(err), "erro");
+    }
+    desenharConfig();
+  }
+
+  async function desvincularCompartilhado() {
+    const c = Drive.compartilhado();
+    const ok = await confirmar({
+      titulo: "Desvincular dados compartilhados",
+      texto: `Este PC deixa de sincronizar com os dados de <b>${esc((c && c.dono) || "outra conta")}</b>. Os dados que já estão aqui continuam, e na próxima sincronização vão para a pasta SBCadastro da <b>sua</b> conta. Desvincular?`,
+      botao: "Desvincular",
+    });
+    if (!ok) return;
+    Drive.desvincularCompartilhado();
+    Sync.meta.modificadoEm = null; await DB.gravarMeta("sync", Sync.meta);
+    desenharConfig();
+    toast("Desvinculado. Os dados continuam neste PC.");
   }
 
   function aplicarPadroesExistentes() {

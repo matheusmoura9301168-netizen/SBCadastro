@@ -84,7 +84,8 @@ O site é estático: qualquer hospedagem de ficheiros serve. Opções sem custo:
 
 Ao publicar uma versão nova, aumente `VERSAO` em `sw.js` para os PCs receberem a atualização.
 
-Para ligar o Google Drive, veja **[docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md)**.
+Para ligar o Google Drive, veja **[docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md)**. Lá também explica como dar acesso
+a outras contas Google (cada pessoa com a sua conta, usando a pasta compartilhada).
 
 ## Estrutura
 

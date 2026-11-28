@@ -386,6 +386,8 @@ select.g-editor { height: auto; }
 .estado-drive b { color: var(--texto); font-size: 14px; }
 .aviso { display: flex; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--perigo-fundo); color: var(--texto); font-size: 12.5px; }
 .aviso svg { color: var(--perigo); }
+.aviso.info { background: color-mix(in srgb, var(--ouro) 12%, transparent); }
+.aviso.info svg { color: var(--ouro); }
 
 /* ---------- revendedores e maletas ---------- */
 .rev-layout { display: grid; grid-template-columns: minmax(250px, 310px) 1fr; gap: 12px; flex: 1; min-height: 0; }

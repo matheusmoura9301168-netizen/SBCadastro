@@ -5,6 +5,9 @@
  *   SBCadastro/
  *     sbcadastro-dados.json          ← dados atuais (partilhado entre os PCs)
  *     Backups/sbcadastro-AAAA-MM-DD.json  ← 1 cópia por dia, guarda as últimas 30
+ * Modo compartilhado: outra conta escolhe (no seletor da Google) o
+ * sbcadastro-dados.json que o dono partilhou com ela; o app passa a ler e gravar
+ * esse ficheiro. Os backups dessa conta vão para a pasta SBCadastro/Backups dela.
  * ========================================================================== */
 (function (root) {
   "use strict";
@@ -16,10 +19,12 @@
   const ARQUIVO = "sbcadastro-dados.json";
   const MANTER_BACKUPS = 30;
   const CHAVE_TOKEN = "sbcadastro.token";
+  const CHAVE_COMP = "sbcadastro.compartilhado";
 
   let clientId = "";
   let tokenClient = null;
   let gisPromise = null;
+  let pickerPromise = null;
   let cacheIds = {}; // pasta, backup, arquivo
 
   function carregarGIS() {
@@ -47,6 +52,11 @@
   function configurar(id) {
     if (id !== clientId) { tokenClient = null; cacheIds = {}; }
     clientId = (id || "").trim();
+  }
+
+  function compartilhado() {
+    try { const c = JSON.parse(localStorage.getItem(CHAVE_COMP) || "null"); return c && c.id ? c : null; }
+    catch (_) { return null; }
   }
 
   function configurado() { return !!clientId; }
@@ -91,6 +101,7 @@
     const t = lerToken();
     localStorage.removeItem(CHAVE_TOKEN);
     localStorage.removeItem("sbcadastro.jaAutorizou");
+    localStorage.removeItem(CHAVE_COMP);
     cacheIds = {};
     if (t && root.google && root.google.accounts) root.google.accounts.oauth2.revoke(t.access_token, () => {});
   }
@@ -112,6 +123,13 @@
       return pedido(url, opcoes, tentativa + 1);
     }
     if (!resp.ok) {
+      const comp = compartilhado();
+      if (comp && (resp.status === 403 || resp.status === 404) && url.indexOf(comp.id) >= 0) {
+        const e = new Error("Sem acesso aos dados compartilhados de " + (comp.dono || "outra conta") +
+          ". Peça para compartilhar a pasta SBCadastro de novo (como Editor) ou desvincule em Configurações.");
+        e.semAcessoCompartilhado = true;
+        throw e;
+      }
       let msg = resp.status + " " + resp.statusText;
       try { const j = await resp.json(); msg = (j.error && j.error.message) || msg; } catch (_) { /* */ }
       throw new Error("Google Drive: " + msg);
@@ -156,6 +174,15 @@
    * ou { inalterado: true } se a data de modificação no Drive for igual a `jaVisto`.
    */
   async function baixar(jaVisto) {
+    const comp = compartilhado();
+    if (comp) {
+      const f = await (await pedido(`${API}/files/${comp.id}?fields=id,modifiedTime,trashed&supportsAllDrives=true`, { cache: "no-store" })).json();
+      if (f.trashed) throw new Error("O arquivo compartilhado foi para a lixeira do dono. Peça para restaurá-lo ou desvincule em Configurações.");
+      cacheIds.arquivo = f.id;
+      if (jaVisto && f.modifiedTime === jaVisto) return { inalterado: true, modificadoEm: f.modifiedTime };
+      const r = await pedido(`${API}/files/${f.id}?alt=media&supportsAllDrives=true`, { cache: "no-store" });
+      return { texto: await r.text(), modificadoEm: f.modifiedTime };
+    }
     await garantirPastas();
     const f = await procurar(ARQUIVO, cacheIds.pasta, false);
     if (!f) { cacheIds.arquivo = null; return { texto: null, modificadoEm: null }; }
@@ -167,9 +194,11 @@
 
   /** Envia o pacote. Devolve a nova data de modificação do ficheiro no Drive. */
   async function enviar(texto) {
-    await garantirPastas();
+    const comp = compartilhado();
+    if (comp) cacheIds.arquivo = comp.id;
+    else await garantirPastas();
     if (cacheIds.arquivo) {
-      const r = await pedido(`${UPLOAD}/files/${cacheIds.arquivo}?uploadType=media&fields=id,modifiedTime`, {
+      const r = await pedido(`${UPLOAD}/files/${cacheIds.arquivo}?uploadType=media&fields=id,modifiedTime&supportsAllDrives=true`, {
         method: "PATCH", headers: { "Content-Type": "application/json" }, body: texto,
       });
       return (await r.json()).modifiedTime;
@@ -193,7 +222,7 @@
     const hoje = new Date().toISOString().slice(0, 10);
     const nome = `sbcadastro-${hoje}.json`;
     if (await procurar(nome, cacheIds.backup, false)) return false;
-    await pedido(`${API}/files/${cacheIds.arquivo}/copy?fields=id`, {
+    await pedido(`${API}/files/${cacheIds.arquivo}/copy?fields=id&supportsAllDrives=true`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: nome, parents: [cacheIds.backup] }),
     });
@@ -205,5 +234,68 @@
     return true;
   }
 
-  root.SBDrive = { configurar, configurado, temToken, conectar, desconectar, baixar, enviar, backupDiario };
+  /* ---------- seletor da Google (para usar dados compartilhados por outra conta) ---------- */
+  function carregarPicker() {
+    if (root.google && root.google.picker) return Promise.resolve();
+    if (pickerPromise) return pickerPromise;
+    pickerPromise = new Promise((resolve, reject) => {
+      const falhou = () => { pickerPromise = null; reject(new Error("Não foi possível abrir o seletor do Google. Verifique a internet.")); };
+      const s = document.createElement("script");
+      s.src = "https://apis.google.com/js/api.js";
+      s.async = true;
+      s.onload = () => root.gapi.load("picker", { callback: resolve, onerror: falhou });
+      s.onerror = falhou;
+      document.head.appendChild(s);
+    });
+    return pickerPromise;
+  }
+
+  /**
+   * Abre o seletor da Google para a pessoa escolher o sbcadastro-dados.json que
+   * foi compartilhado com ela. Ao escolher, o Google dá a este app acesso a esse
+   * ficheiro (a permissão drive.file só vale para ficheiros autorizados assim).
+   * Devolve { id, nome, dono } ou null se cancelar.
+   */
+  async function escolherCompartilhado(chaveApi) {
+    const token = await conectar(true);
+    await carregarPicker();
+    const P = root.google.picker;
+    const doc = await new Promise((resolve) => {
+      const vista = new P.DocsView(P.ViewId.DOCS)
+        .setMimeTypes("application/json")
+        .setOwnedByMe(false)
+        .setIncludeFolders(true)
+        .setMode(P.DocsViewMode.LIST);
+      const b = new P.PickerBuilder()
+        .addView(vista)
+        .setAppId(clientId.split("-")[0])        // nº do projeto Google Cloud
+        .setOAuthToken(token)
+        .setLocale("pt-BR")
+        .setTitle("Escolha o arquivo sbcadastro-dados.json compartilhado com você")
+        .setCallback((d) => {
+          if (d.action === P.Action.PICKED) resolve(d.docs && d.docs[0]);
+          else if (d.action === P.Action.CANCEL) resolve(null);
+        });
+      if (chaveApi) b.setDeveloperKey(chaveApi);
+      b.build().setVisible(true);
+    });
+    if (!doc) return null;
+    const f = await (await pedido(`${API}/files/${doc.id}?fields=id,name,ownedByMe,owners(displayName,emailAddress),capabilities(canEdit)&supportsAllDrives=true`)).json();
+    if (f.name !== ARQUIVO) throw new Error(`Escolha o arquivo “${ARQUIVO}” (dentro da pasta SBCadastro), não “${f.name}”.`);
+    if (f.ownedByMe) throw new Error("Esse arquivo já é seu — não precisa vincular. Use “Conectar e sincronizar”.");
+    if (!f.capabilities || !f.capabilities.canEdit) throw new Error("Você só tem permissão de leitura. Peça para compartilhar a pasta SBCadastro como Editor.");
+    const dono = f.owners && f.owners[0] ? (f.owners[0].displayName || f.owners[0].emailAddress) : "";
+    const c = { id: f.id, nome: f.name, dono };
+    localStorage.setItem(CHAVE_COMP, JSON.stringify(c));
+    cacheIds = {};
+    return c;
+  }
+
+  function desvincularCompartilhado() {
+    localStorage.removeItem(CHAVE_COMP);
+    cacheIds = {};
+  }
+
+  root.SBDrive = { configurar, configurado, temToken, conectar, desconectar, baixar, enviar, backupDiario,
+    compartilhado, escolherCompartilhado, desvincularCompartilhado };
 })(globalThis);

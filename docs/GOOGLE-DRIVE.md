@@ -59,6 +59,32 @@ A partir daí:
 - **Ctrl+S** sincroniza na hora.
 - **Backups no Drive:** é feita uma cópia por dia em `SBCadastro/Backups`, e o app guarda as últimas 30.
 
+## Dar acesso a outras contas Google
+
+Cada pessoa pode usar a **sua própria conta Google** em vez da conta da loja. Só tem acesso quem você convidar.
+
+**Uma vez, no Google Cloud Console** (projeto SBCadastro):
+
+1. ☰ → **APIs e serviços** → **Biblioteca** → procure **Google Picker API** → **Ativar**.
+2. ☰ → **APIs e serviços** → **Credenciais** → **+ Criar credenciais** → **Chave de API**.
+3. Clique na chave criada → **Restrições do aplicativo: Sites** → adicione
+   `https://matheusmoura9301168-netizen.github.io/*`.
+   Em **Restrições de API**, escolha **Restringir chave** → marque só **Google Picker API** → **Salvar**.
+4. Cole a chave em `js/config.js` (`window.SBCADASTRO_API_KEY = "..."`) e publique.
+
+**Para cada pessoa nova:**
+
+1. **Dono dos dados:** no Google Drive, botão direito na pasta **SBCadastro** → **Compartilhar** →
+   coloque o e-mail da pessoa como **Editor**.
+2. **A pessoa:** abre o SBCadastro → **Configurações → Google Drive → Usar dados compartilhados…** →
+   entra com a conta dela → no seletor, **Compartilhados comigo → SBCadastro → sbcadastro-dados.json**.
+
+Para **tirar o acesso**, remova a pessoa do compartilhamento da pasta. Na sincronização seguinte, o app dela
+avisa que perdeu o acesso.
+
+Quem usa dados compartilhados tem os backups diários na pasta `SBCadastro/Backups` do **próprio** Drive.
+Se o app estiver em modo "Teste" no Console, cada conta precisa estar também em **Usuários de teste**.
+
 ## Limitação da versão gratuita
 
 O login do Google dura cerca de **1 hora** por sessão. Quando expira, o botão de sincronização na barra lateral
@@ -72,4 +98,6 @@ Enquanto isso, nada se perde: as alterações ficam no PC e são enviadas no cli
 | `Error 400: origin_mismatch` / "redirect_uri_mismatch" | O endereço do app não está em **Origens JavaScript autorizadas**, ou tem caminho/barra final. Use só `https://dominio`. |
 | "Acesso bloqueado: o app não concluiu a verificação" | O app está em "Teste" e a conta não está em **Utilizadores de teste**. Adicione-a ou publique o app (passo 4). |
 | "O navegador bloqueou a janela de login" | Permita pop-ups para o endereço do app (ícone na barra de endereço). |
-| Um PC não vê os produtos dos outros | Esse PC entrou com **outra conta Google**. Desligue em Configurações e entre com a conta da loja. |
+| Um PC não vê os produtos dos outros | Esse PC entrou com **outra conta Google**. Entre com a conta da loja, ou use **Usar dados compartilhados…** (ver acima). |
+| "Sem acesso aos dados compartilhados" | O dono removeu o compartilhamento ou mudou para leitor. Compartilhe de novo como **Editor**, ou desvincule. |
+| O seletor não abre / "The API developer key is invalid" | Falta ativar a **Google Picker API**, ou a chave em `js/config.js` está errada ou restrita a outro site. |
