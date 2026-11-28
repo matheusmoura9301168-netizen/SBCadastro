@@ -15,6 +15,7 @@ que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
   têm um padrão em Configurações, podem ser alterados por produto e podem ser ajustados em lote.
 - **Visual.** Preto & dourado ou branco & dourado, com painéis de vidro desfocado. O **modo leve** desliga os efeitos em PCs fracos.
 - **Funciona offline.** Os dados ficam no navegador (IndexedDB). O Drive é só para sincronizar e fazer backup.
+- **Funciona no telemóvel.** Até 720 px de largura, o menu passa para o rodapé, os produtos aparecem em cartões (toque para abrir a ficha) e os filtros ficam no botão do funil. No tablet e no PC fica a tabela estilo Excel.
 - **Revendedores e maletas.** Cadastro de revendedores (contactos, documento, comissão) e a maleta de cada um.
 
 ## Revendedores e maletas

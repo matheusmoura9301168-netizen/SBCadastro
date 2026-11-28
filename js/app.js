@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.1.0";
+  const VERSAO = "2.2.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -347,7 +347,7 @@
     }
     novasCategorias(novos);
     if (refiltrar) aplicarFiltros();
-    else { for (const p of novos) grade.atualizarProduto(p); atualizarTotais(); atualizarFx(); }
+    else { for (const p of novos) grade.atualizarProduto(p); atualizarTotais(); atualizarFx(); ListaMobile.redesenhar(); }
     if (E.gavetaId && antes.has(E.gavetaId)) desenharGaveta();
     try { await DB.gravarProdutos(novos); }
     catch (err) { toast("Falha ao gravar no PC: " + err.message, "erro"); }
@@ -406,6 +406,7 @@
     ordenar(lista);
     E.visiveis = lista;
     grade.definirDados(lista);
+    ListaMobile.redesenhar();
     $("#vazio").hidden = lista.length > 0;
     if (!lista.length) {
       const algum = E.produtos.size && vivos().length;
@@ -515,6 +516,49 @@
     grade.definirColunas(colunasVisiveis());
     if (E.prefs.ordem) grade.definirOrdem(E.prefs.ordem.chave, E.prefs.ordem.desc);
   }
+
+  /* ========================================================================
+   * LISTA PARA TELEMÓVEL (≤ 720 px): cartões em vez da tabela, virtualizada
+   * ===================================================================== */
+  const ehMobile = window.matchMedia("(max-width: 720px)");
+  const ListaMobile = {
+    alturaLinha: 74,
+    folga: 6,
+    desenhado: "",
+    iniciar() {
+      const caixa = $("#lista-mobile");
+      caixa.addEventListener("scroll", () => this.agendar(), { passive: true });
+      caixa.addEventListener("click", (e) => { const c = e.target.closest("[data-id]"); if (c) abrirGaveta(c.dataset.id); });
+      window.addEventListener("resize", () => this.agendar());
+      ehMobile.addEventListener("change", () => { this.desenhado = ""; if (!ehMobile.matches) grade.redesenhar(); this.agendar(); });
+    },
+    agendar() {
+      if (this._raf) return;
+      this._raf = requestAnimationFrame(() => { this._raf = 0; this.desenhar(); });
+    },
+    redesenhar() { this.desenhado = ""; this.agendar(); },
+    desenhar() {
+      if (!ehMobile.matches || E.vista !== "produtos") return;
+      const caixa = $("#lista-mobile"), interno = $("#lm-interno");
+      const lista = E.visiveis, h = this.alturaLinha;
+      interno.style.height = lista.length * h + "px";
+      const ini = Math.max(0, Math.floor(caixa.scrollTop / h) - this.folga);
+      const fim = Math.min(lista.length, Math.ceil((caixa.scrollTop + caixa.clientHeight) / h) + this.folga);
+      const chave = `${ini}-${fim}-${lista.length}`;
+      if (chave === this.desenhado) return;
+      this.desenhado = chave;
+      let html = "";
+      for (let i = ini; i < fim; i++) {
+        const p = lista[i], c = E.calc.get(p.id) || { venda: 0 };
+        const mal = E.emMaletas.get(p.id) || 0;
+        const cod = p.codigo || p.codigo_fabri || "";
+        html += `<div class="lm-card${p.quantidade > 0 ? "" : " esg"}" data-id="${esc(p.id)}" style="transform:translateY(${i * h}px)">
+          <div class="lm-info"><b>${esc(p.nome)}</b><small>${cod ? esc(cod) + " · " : ""}${esc(p.tipo)}</small></div>
+          <div class="lm-num"><b>${esc(C.formatarEuro(c.venda))}</b><small>${p.quantidade > 0 ? `${fmtInt.format(p.quantidade)} em estoque` : "esgotado"}${mal ? ` · <em>${fmtInt.format(mal)} maleta</em>` : ""}</small></div></div>`;
+      }
+      interno.innerHTML = html;
+    },
+  };
 
   function editarCelula(id, chave, valor) {
     const p = E.produtos.get(id);
@@ -1019,7 +1063,7 @@
       esquecerHistorico(prods.map((p) => p.id));
       await confirmarMudancas(prods, "", { semHistorico: true, refiltrar: false });
     }
-    grade.redesenhar(); atualizarTotais();
+    grade.redesenhar(); ListaMobile.redesenhar(); atualizarTotais();
     if (E.vista === "revendedores") desenharRevendedores();
   }
 
@@ -1041,7 +1085,8 @@
       $("#rev-novo", v).onclick = () => editarRevendedor(null);
       v.addEventListener("click", (e) => {
         const item = e.target.closest("[data-rev]");
-        if (item) { E.revSel = item.dataset.rev; desenharListaRev(); desenharDetalheRev(); return; }
+        if (item) { E.revSel = item.dataset.rev; desenharListaRev(); desenharDetalheRev(); abrirDetalheRev(true); return; }
+        if (e.target.closest("[data-voltar]")) { abrirDetalheRev(false); return; }
         if (e.target.closest("[data-novo-rev]")) editarRevendedor(null);
       });
     }
@@ -1049,6 +1094,13 @@
     if (!sel || sel.excluido) E.revSel = (revVivos().sort((a, b) => colator.compare(a.nome, b.nome))[0] || {}).id || null;
     desenharListaRev();
     desenharDetalheRev();
+  }
+
+  /** No telemóvel a lista e a maleta ocupam o ecrã inteiro, uma de cada vez. */
+  function abrirDetalheRev(sim) {
+    const l = $(".rev-layout");
+    if (l) l.classList.toggle("detalhe", !!sim);
+    if (sim && ehMobile.matches) $("#rev-detalhe").scrollTop = 0;
   }
 
   function desenharListaRev() {
@@ -1093,6 +1145,7 @@
     const contato = [r.telefone, r.email, r.cidade, r.documento && `Doc. ${r.documento}`].filter(Boolean).map(esc);
     const kpi = (rot, val, sub, extra = "") => `<div class="kpi vidro ${extra}"><small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
     box.innerHTML = `
+      <button class="btn fantasma pequeno so-mobile rev-voltar" data-voltar>${ico("voltar")}<span>Revendedores</span></button>
       <div class="cartao vidro rev-cab">
         <div class="rev-cab-topo">
           <span class="avatar grande">${esc(iniciais(r.nome))}</span>
@@ -1122,20 +1175,20 @@
         ${itens.length ? `<p class="ajuda conf-ajuda">Conferência: marque as peças que o revendedor diz que <b>vendeu</b> (e quantas, se tiver mais de uma).
             As que não forem marcadas continuam na maleta.</p>
           <div class="tabela-box"><table class="tabela conferencia">
-          <thead><tr><th class="sel"><input type="checkbox" id="conf-todos" title="Marcar todas"></th><th>Código</th><th>Produto</th><th class="c">Na maleta</th>
-            <th class="c">Vendidas</th><th class="n">Preço</th><th class="n">Total</th><th></th></tr></thead>
+          <thead><tr><th class="sel"><input type="checkbox" id="conf-todos" title="Marcar todas"></th><th class="m-esc">Código</th><th>Produto</th><th class="c">Na maleta</th>
+            <th class="c">Vendidas</th><th class="n m-esc">Preço</th><th class="n m-esc">Total</th><th></th></tr></thead>
           <tbody>${itens.map(({ id, q, p }) => {
             const vivo = p && !p.excluido, pr = vivo ? precoDe(id) : 0;
             return `<tr data-pid="${esc(id)}" data-q="${q}"${vivo ? "" : ' class="morto"'}>
               <td class="sel"><input type="checkbox" class="conf-cx" aria-label="Vendida"></td>
-              <td class="cod">${esc(p ? (p.codigo || p.codigo_fabri || "—") : "—")}</td>
+              <td class="cod m-esc">${esc(p ? (p.codigo || p.codigo_fabri || "—") : "—")}</td>
               <td>${esc(p ? p.nome : "Produto removido")}${vivo ? "" : ' <span class="etiqueta">excluído</span>'}</td>
               <td class="c"><b>${fmtInt.format(q)}</b></td>
               <td class="c"><input class="campo conf-qtd" inputmode="numeric" placeholder="0" aria-label="Peças vendidas" ${q === 1 ? "readonly tabindex=\"-1\"" : ""}></td>
-              <td class="n">${vivo ? eur(pr) : "—"}</td><td class="n">${vivo ? eur(pr * q) : "—"}</td>
+              <td class="n m-esc">${vivo ? eur(pr) : "—"}</td><td class="n m-esc">${vivo ? eur(pr * q) : "—"}</td>
               <td class="acoes"><button class="btn pequeno fantasma" data-devolver="${esc(id)}" title="Devolver ao estoque geral">${ico("desfazer")}<span>Devolver</span></button></td></tr>`;
           }).join("")}</tbody>
-          <tfoot><tr><td></td><td></td><td>Total</td><td class="c">${fmtInt.format(t.pecas)}</td><td></td><td></td><td class="n">${eur(t.valor)}</td><td></td></tr></tfoot>
+          <tfoot><tr><td></td><td class="m-esc"></td><td>Total</td><td class="c">${fmtInt.format(t.pecas)}</td><td></td><td class="m-esc"></td><td class="n m-esc">${eur(t.valor)}</td><td></td></tr></tfoot>
         </table></div>
         <div class="conf-barra" id="conf-barra" hidden>
           <span id="conf-txt"></span>
@@ -1294,6 +1347,7 @@
             await gravarColecao("revendedores", [novo]);
             E.revSel = novo.id;
             if (E.vista !== "revendedores") irPara("revendedores"); else desenharRevendedores();
+            abrirDetalheRev(true);
             toast(r ? "Revendedor atualizado" : `${nome} cadastrado(a)`, "ok");
           },
         },
@@ -1312,6 +1366,7 @@
     const { rev, ops } = devolverItens(r);
     await registrarMaleta(Object.assign({}, rev, { excluido: true }), ops);
     E.revSel = null;
+    abrirDetalheRev(false);
     desenharRevendedores();
     toast(`${r.nome} excluído(a)`, "ok");
   }
@@ -1973,7 +2028,7 @@
     if (vista === "painel") desenharPainel();
     if (vista === "config") desenharConfig();
     if (vista === "revendedores") desenharRevendedores();
-    if (vista === "produtos") { grade.redesenhar(); grade.focar(); } else fecharGaveta();
+    if (vista === "produtos") { grade.redesenhar(); ListaMobile.redesenhar(); if (!ehMobile.matches) grade.focar(); } else fecharGaveta();
   }
 
   function definirTema(t) {
@@ -1998,6 +2053,11 @@
     $("#btn-exportar").onclick = exportarCSV;
     $("#btn-relatorio").onclick = relatorio;
     $("#btn-limpar-filtros").onclick = limparFiltros;
+    $("#btn-filtros").onclick = () => {
+      const aberto = $("#vista-produtos").classList.toggle("filtros-abertos");
+      $("#btn-filtros").setAttribute("aria-expanded", String(aberto));
+      ListaMobile.agendar();
+    };
     $$("#vazio [data-acao]").forEach((b) => b.onclick = () => (b.dataset.acao === "novo" ? novo() : importarCSV()));
 
     const buscar = debounce(() => { F.busca = $("#busca").value; aplicarFiltros(); }, 120);
@@ -2055,6 +2115,7 @@
 
     montarFiltroCategorias();
     criarGrade();
+    ListaMobile.iniciar();
     ligarFx();
     ligarEventos();
     aplicarFiltros();
