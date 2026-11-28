@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.8.1";
+  const VERSAO = "2.8.2";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -316,11 +316,11 @@
     { chave: "codigo", titulo: "Cód. interno", larg: 112, alin: "c", editavel: true, tipo: "texto" },
     { chave: "nome", titulo: "Nome do produto", larg: 270, alin: "", editavel: true, tipo: "texto", fixa: true },
     { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
-    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + lucro + IVA) + frete + embalagem + alfândega + equilíbrio" },
+    { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + lucro + IVA) + frete + embalagem + alfândega + ajuste" },
     { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
     { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
     { chave: "lucro", titulo: "Lucro", larg: 86, alin: "c", editavel: true, tipo: "pct" },
-    { chave: "equilibrio", titulo: "Equilíbrio (€)", larg: 116, alin: "d", editavel: true, tipo: "euro", dica: "Valor em € somado ao preço final, fora o lucro (ex.: 50 € → 52 €)" },
+    { chave: "equilibrio", titulo: "Ajuste (€)", larg: 116, alin: "d", editavel: true, tipo: "euro", dica: "Valor em € somado ao preço final, fora o lucro (ex.: 50 € → 52 €)" },
     { chave: "tipo", titulo: "Categoria", larg: 132, alin: "c", editavel: true, tipo: "opcao", opcoes: () => E.config.categorias },
     { chave: "iva", titulo: "IVA", larg: 80, alin: "c", editavel: true, tipo: "pct" },
     { chave: "custo_transporte", titulo: "Frete (€)", larg: 98, alin: "d", editavel: true, tipo: "euro" },
@@ -353,7 +353,7 @@
       case "venda": {
         const c = E.calc.get(p.id);
         return c && c.margem <= 0.005
-          ? { texto: C.formatarEuro(c.venda), classe: "venda sem-lucro", dica: `Sem lucro: o preço de venda (${C.formatarEuro(c.venda)}) não passa dos gastos (${C.formatarEuro(c.gastos)}). Aumente o lucro ou o equilíbrio.` }
+          ? { texto: C.formatarEuro(c.venda), classe: "venda sem-lucro", dica: `Sem lucro: o preço de venda (${C.formatarEuro(c.venda)}) não passa dos gastos (${C.formatarEuro(c.gastos)}). Aumente o lucro ou o ajuste.` }
           : { texto: C.formatarEuro(valorCalc(p, "venda")), classe: "venda" };
       }
       case "margem": { const v = valorCalc(p, "margem"); return { texto: C.formatarEuro(v), classe: v <= 0.005 ? "calc sem-lucro" : "calc" }; }
@@ -810,7 +810,7 @@
   const ACOES_LOTE = [
     { id: "definir_lucro", rot: "Definir lucro (%)", campo: "lucro", tipo: "pct" },
     { id: "somar_lucro", rot: "Somar ao lucro (pontos %)", campo: "lucro", tipo: "pct", somar: true },
-    { id: "definir_equilibrio", rot: "Definir equilíbrio (€)", campo: "equilibrio", tipo: "num" },
+    { id: "definir_equilibrio", rot: "Definir ajuste (€)", campo: "equilibrio", tipo: "num" },
     { id: "definir_iva", rot: "Definir IVA (%)", campo: "iva", tipo: "pct" },
     { id: "reajustar_valor", rot: "Reajustar valor R$ (± %)", campo: "valor_real", tipo: "fator" },
     { id: "definir_valor", rot: "Definir valor (R$)", campo: "valor_real", tipo: "num" },
@@ -1724,7 +1724,7 @@
    * GAVETA (detalhes do produto)
    * ===================================================================== */
   const CORES_COMP = { custo: "#8b8475", equilibrio: "#6f8fb8", lucro: "var(--ouro)", iva: "#b77b5a", frete: "#5f9f80", embalagem: "#9b80b5", alfandega: "#9a9a9a" };
-  const ROT_COMP = { custo: "Custo", equilibrio: "Equilíbrio", lucro: "Lucro", iva: "IVA", frete: "Frete", embalagem: "Embalagem", alfandega: "Alfândega" };
+  const ROT_COMP = { custo: "Custo", equilibrio: "Ajuste", lucro: "Lucro", iva: "IVA", frete: "Frete", embalagem: "Embalagem", alfandega: "Alfândega" };
 
   function abrirGaveta(id) {
     E.gavetaId = id; desenharGaveta();
@@ -1744,7 +1744,7 @@
     return `<div class="barra-comp">${partes.filter((k) => c[k] > 0).map((k) => `<i style="flex:${c[k] / total};background:${CORES_COMP[k]}" title="${ROT_COMP[k]}"></i>`).join("")}</div>
       <div class="legenda">${partes.map((k) => `<div><span class="ponto" style="background:${CORES_COMP[k]}"></span>${ROT_COMP[k]}<b>${esc(C.formatarEuro(c[k]))}</b></div>`).join("")}</div>
       <div class="gastos-linha"><span>Gastos da loja <b>${esc(C.formatarEuro(c.gastos))}</b></span><span>Lucro para o acerto <b class="${c.margem <= 0.005 ? "neg" : ""}">${esc(C.formatarEuro(c.margem))}</b></span></div>
-      ${c.margem <= 0.005 ? `<div class="aviso">${ico("alerta")}<span><b>Sem lucro:</b> o preço de venda não passa dos gastos. Aumente o lucro ou o equilíbrio, senão o revendedor não ganha nada com esta peça.</span></div>` : ""}`;
+      ${c.margem <= 0.005 ? `<div class="aviso">${ico("alerta")}<span><b>Sem lucro:</b> o preço de venda não passa dos gastos. Aumente o lucro ou o ajuste, senão o revendedor não ganha nada com esta peça.</span></div>` : ""}`;
   }
 
   function desenharGaveta() {
@@ -1777,7 +1777,7 @@
         <div class="form">
           ${campo("valor_real", "Valor de compra", "R$")}${campo("quantidade", "Estoque geral", "pçs")}
           ${E.emMaletas.get(p.id) ? `<div class="f largo"><span>Em maletas (${fmtInt.format(E.emMaletas.get(p.id))} pçs)</span><div class="nota-maleta">${esc(quemTem(p.id))}</div></div>` : ""}
-          ${campo("lucro", "Lucro", "%")}${campo("equilibrio", "Equilíbrio", "€")}
+          ${campo("lucro", "Lucro", "%")}${campo("equilibrio", "Ajuste", "€")}
           ${campo("iva", "IVA", "%")}${campo("custo_transporte", "Frete", "€")}
           ${campo("custo_embalagem", "Embalagem", "€")}${campo("iva_alfandega", "IVA alfândega", "€")}
         </div>
@@ -2147,10 +2147,10 @@
         <div class="cartao vidro">
           <h3>Fórmula e valores padrão</h3>
           <p class="ajuda">Usados em produtos novos. A cotação vale para todos os produtos. Partilhado entre os PCs.</p>
-          <div class="formula-box">Custo (€) = Valor (R$) ÷ <b>Cotação</b><br>Venda (€) = Custo × (1 + <b>Lucro</b> + <b>IVA</b>) + <b>Frete</b> + <b>Embalagem</b> + <b>Alfândega</b> + <b>Equilíbrio</b></div>
+          <div class="formula-box">Custo (€) = Valor (R$) ÷ <b>Cotação</b><br>Venda (€) = Custo × (1 + <b>Lucro</b> + <b>IVA</b>) + <b>Frete</b> + <b>Embalagem</b> + <b>Alfândega</b> + <b>Ajuste</b></div>
           <div class="form">
             <label class="f"><span>Cotação (R$ por 1 €)</span><span class="sufixo"><input class="campo" data-cfg="cotacao" data-t="num" inputmode="decimal" value="${eur("cotacao")}"><em>R$</em></span></label>
-            <label class="f" title="Valor em € somado ao preço final dos produtos novos, fora o lucro"><span>Equilíbrio padrão</span><span class="sufixo"><input class="campo" data-cfg="equilibrio" data-t="num" inputmode="decimal" value="${eur("equilibrio")}"><em>€</em></span></label>
+            <label class="f" title="Valor em € somado ao preço final dos produtos novos, fora o lucro"><span>Ajuste padrão</span><span class="sufixo"><input class="campo" data-cfg="equilibrio" data-t="num" inputmode="decimal" value="${eur("equilibrio")}"><em>€</em></span></label>
             <label class="f"><span>Lucro padrão</span><span class="sufixo"><input class="campo" data-cfg="lucro" data-t="pct" inputmode="decimal" value="${pct("lucro")}"><em>%</em></span></label>
             <label class="f"><span>IVA padrão</span><span class="sufixo"><input class="campo" data-cfg="iva" data-t="pct" inputmode="decimal" value="${pct("iva")}"><em>%</em></span></label>
             <label class="f"><span>Frete padrão</span><span class="sufixo"><input class="campo" data-cfg="custo_transporte" data-t="num" inputmode="decimal" value="${eur("custo_transporte")}"><em>€</em></span></label>
@@ -2307,7 +2307,7 @@
   }
 
   function aplicarPadroesExistentes() {
-    const campos = [["equilibrio", "Equilíbrio"], ["lucro", "Lucro"], ["iva", "IVA"], ["custo_transporte", "Frete"], ["custo_embalagem", "Embalagem"], ["iva_alfandega", "IVA alfândega"]];
+    const campos = [["equilibrio", "Ajuste"], ["lucro", "Lucro"], ["iva", "IVA"], ["custo_transporte", "Frete"], ["custo_embalagem", "Embalagem"], ["iva_alfandega", "IVA alfândega"]];
     abrirModal({
       titulo: "Aplicar padrões aos produtos", icone: "camadas",
       corpoHtml: `<p>Escolha quais valores padrão substituem os valores atuais dos produtos.</p>

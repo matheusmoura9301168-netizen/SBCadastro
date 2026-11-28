@@ -50,13 +50,13 @@
     {
       id: "preco", icone: "calc", titulo: "Como o preço de venda é calculado",
       html: `
-        <p class="formula">Custo (€) = Valor (R$) ÷ Cotação<br>Venda (€) = Custo × (1 + Lucro + IVA) + Frete + Embalagem + Alfândega + Equilíbrio<br>Gastos (€) = Custo + IVA + Frete + Embalagem + Alfândega &nbsp;·&nbsp; Lucro (€) = Venda − Gastos</p>
+        <p class="formula">Custo (€) = Valor (R$) ÷ Cotação<br>Venda (€) = Custo × (1 + Lucro + IVA) + Frete + Embalagem + Alfândega + Ajuste<br>Gastos (€) = Custo + IVA + Frete + Embalagem + Alfândega &nbsp;·&nbsp; Lucro (€) = Venda − Gastos</p>
         <ul>
           <li>A <b>cotação</b> fica em <b>Configurações</b> e vale para todos os produtos: ao mudá-la, todos os preços são recalculados.</li>
-          <li><b>Equilíbrio</b> é um valor em € que soma ao preço final, fora o lucro. Ex.: a joia dá 50 €, mas quer vender a 52 € → equilíbrio 2.</li>
+          <li><b>Ajuste</b> é um valor em € que soma ao preço final, fora o lucro. Ex.: a joia dá 50 €, mas quer vender a 52 € → ajuste 2.</li>
           <li><b>Gastos</b> são tudo o que a loja gastou com a peça (fábrica, IVA, frete, embalagem, alfândega). O que passa disso é o <b>lucro</b>, e é sobre ele que se faz o acerto com o revendedor.</li>
           <li>Produto <b>sem lucro</b> (preço de venda ≤ gastos) fica com o preço a <span class="vermelho">vermelho</span>, aparece no Painel e no filtro <b>Sem lucro</b>.</li>
-          <li>Equilíbrio, lucro, IVA, frete, embalagem e alfândega têm um <b>valor padrão</b> (Configurações) usado nos produtos novos, mas cada produto pode ter o seu.</li>
+          <li>Ajuste, lucro, IVA, frete, embalagem e alfândega têm um <b>valor padrão</b> (Configurações) usado nos produtos novos, mas cada produto pode ter o seu.</li>
           <li><b>Aplicar padrões aos produtos existentes…</b> (Configurações) copia os padrões para os produtos já cadastrados.</li>
           <li>Na ficha do produto, a barra colorida mostra de onde vem cada parte do preço.</li>
         </ul>`,
@@ -65,7 +65,7 @@
       id: "lote", icone: "camadas", titulo: "Mudar muitos produtos de uma vez",
       html: `
         <ul>
-          <li><b>Ajuste em lote</b> (ícone de camadas): definir ou somar lucro, definir equilíbrio, IVA, reajustar o valor em %, definir frete/embalagem/alfândega, categoria ou estoque. Escolha se vale para as <b>linhas selecionadas</b>, as <b>linhas filtradas</b> ou <b>todos os produtos</b>.</li>
+          <li><b>Ajuste em lote</b> (ícone de camadas): definir ou somar lucro, definir ajuste, IVA, reajustar o valor em %, definir frete/embalagem/alfândega, categoria ou estoque. Escolha se vale para as <b>linhas selecionadas</b>, as <b>linhas filtradas</b> ou <b>todos os produtos</b>.</li>
           <li><b>Localizar e substituir</b> (${k("Ctrl")} + ${k("H")}): troca um texto por outro nos nomes, códigos ou observações.</li>
           <li><b>Rateio de frete</b> (ícone do caminhão): divide o frete total de um lote pelas peças e aplica a cada produto.</li>
           <li>Tudo isto pode ser desfeito com ${k("Ctrl")} + ${k("Z")}.</li>

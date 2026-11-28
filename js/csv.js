@@ -125,7 +125,7 @@
   function exportar(produtos, cfg) {
     const d = ";";
     const cab = ["id", "codigo", "codigo_fabri", "codigo_red", "nome", "tipo", "valor_real",
-      "equilibrio_eur", "lucro_pct", "iva_pct", "frete_eur", "embalagem_eur", "alfandega_eur",
+      "ajuste_eur", "lucro_pct", "iva_pct", "frete_eur", "embalagem_eur", "alfandega_eur",
       "quantidade", "custo_eur", "venda_eur", "observacao"];
     const out = [cab.join(d)];
     for (const p of produtos) {

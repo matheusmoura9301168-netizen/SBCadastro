@@ -11,7 +11,7 @@ que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
   Medido com 10 000 produtos: filtrar e ordenar leva cerca de 2 ms, e a rolagem fica a 60 fps.
 - **Edição estilo Excel.** Barra `fx` com fórmulas (`= 30 + 15`), Enter/Tab/setas, digitar para editar,
   Ctrl+C/Ctrl+V (inclui colar uma coluna vinda do Excel), Ctrl+Z para desfazer.
-- **Fórmula mantida, valores personalizáveis.** Cotação, equilíbrio, lucro, IVA, frete, embalagem e alfândega
+- **Fórmula mantida, valores personalizáveis.** Cotação, ajuste, lucro, IVA, frete, embalagem e alfândega
   têm um padrão em Configurações, podem ser alterados por produto e podem ser ajustados em lote.
 - **Visual.** Preto & dourado ou branco & dourado, com painéis de vidro desfocado. O **modo leve** tira desfoque, sombras, degradês e animações em PCs fracos (liga sozinho na 1.ª vez num aparelho com poucos recursos).
 - **Funciona offline.** Os dados ficam no navegador (IndexedDB). O Drive é só para sincronizar e fazer backup.
@@ -43,7 +43,7 @@ Se um revendedor for excluído, as peças da maleta voltam ao estoque geral.
 
 ```
 Custo (€) = Valor (R$) ÷ Cotação
-Venda (€)  = Custo × (1 + Lucro + IVA) + Frete + Embalagem + IVA Alfândega + Equilíbrio
+Venda (€)  = Custo × (1 + Lucro + IVA) + Frete + Embalagem + IVA Alfândega + Ajuste
 Gastos (€) = Custo + IVA + Frete + Embalagem + IVA Alfândega
 Lucro (€)  = Venda − Gastos   ← o acerto com o revendedor é sobre este valor
 ```
