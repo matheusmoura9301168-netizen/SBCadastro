@@ -13,6 +13,22 @@ que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
   têm um padrão em Configurações, podem ser alterados por produto e podem ser ajustados em lote.
 - **Visual.** Preto & dourado ou branco & dourado, com painéis de vidro desfocado. O **modo leve** desliga os efeitos em PCs fracos.
 - **Funciona offline.** Os dados ficam no navegador (IndexedDB). O Drive é só para sincronizar e fazer backup.
+- **Revendedores e maletas.** Cadastro de revendedores (contactos, documento, comissão) e a maleta de cada um.
+
+## Revendedores e maletas
+
+A coluna **Estoque geral** são as peças guardadas na loja. A coluna **Em maletas** soma as peças que estão com os revendedores.
+
+| Ação | Efeito |
+|---|---|
+| **Adicionar produtos** à maleta | As peças saem do estoque geral e entram na maleta. Não deixa enviar mais do que há no estoque. Na pesquisa, o código exato + Enter põe 1 peça. |
+| **Devolver** (ou **Devolver tudo**) | As peças saem da maleta e voltam ao estoque geral. |
+| **Vendeu** | As peças saem da maleta e a venda fica registada com o preço. O preço pode ser ajustado, por exemplo para um desconto. |
+| **Registar acerto pago** | Fecha as vendas em aberto. A receber = vendido − comissão do revendedor. |
+| **Romaneio** | Imprime a lista da maleta com espaço para as assinaturas. |
+
+Todos os movimentos ficam no histórico do revendedor e são sincronizados entre os PCs como os produtos.
+Se um revendedor for excluído, as peças da maleta voltam ao estoque geral.
 
 ## Fórmula
 
@@ -28,14 +44,14 @@ Venda (€) = Custo × (1 + Comissão + Lucro + IVA) + Frete + Embalagem + IVA A
 | Enter / F2 / digitar | Editar célula |
 | Tab, setas, PgUp/PgDn, Home/End | Navegar |
 | Shift/Ctrl + clique, Ctrl+A | Selecionar várias linhas |
-| Alt+N | Novo produto |
+| Alt+N | Novo produto (no ecrã Revendedores: novo revendedor) |
 | Ctrl+D | Duplicar |
 | Delete | Excluir |
 | Ctrl+Z | Desfazer |
 | Ctrl+H | Localizar e substituir |
 | Ctrl+F | Pesquisar |
 | Ctrl+S | Sincronizar agora |
-| Alt+1 / 2 / 3 | Produtos / Painel / Configurações |
+| Alt+1 / 2 / 3 / 4 | Produtos / Revendedores / Painel / Configurações |
 
 ## Executar localmente
 
@@ -53,7 +69,7 @@ Depois abra <http://localhost:5173>. Também abre com duplo-clique no `index.htm
 node --test tests/nucleo.test.js
 ```
 
-Cobrem o motor de cálculo, as fórmulas, a importação do CSV antigo, a exportação/importação CSV e a fusão entre PCs.
+Cobrem o motor de cálculo, as fórmulas, a importação do CSV antigo, a exportação/importação CSV, a fusão entre PCs e as maletas.
 O teste do CSV antigo precisa do backup em `../Backup/`, que não está neste repositório.
 
 ## Publicar (grátis)
@@ -77,6 +93,7 @@ Para ligar o Google Drive, veja **[docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md)**
 | `js/grid.js` | Tabela virtualizada estilo Excel |
 | `js/db.js` | Armazenamento local (IndexedDB) |
 | `js/sync-core.js` | Fusão entre PCs: vence a alteração mais recente; exclusões propagam-se |
+| `js/maletas.js` | Maletas: enviar, devolver, vender e acerto (estoque geral ↔ maleta) |
 | `js/drive.js` | Google Drive REST v3 + login Google Identity Services (permissão `drive.file`) |
 | `js/app.js` | Estado, ações, painel, configurações e orquestração da sincronização |
 | `js/config.js` | ID do cliente OAuth (público) |

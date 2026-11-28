@@ -151,3 +151,74 @@ test("pacote do Drive valida formato", () => {
   assert.throws(() => S.lerPacote('{"x":1}'));
   assert.throws(() => S.lerPacote({ app: "SBCadastro", formato: 99, produtos: [] }));
 });
+
+// ---------- maletas dos revendedores ----------
+const MAL = require("../js/maletas.js");
+let seq = 0;
+const ctx = (agora = 1000) => ({ agora, dispositivo: "pc", novoId: () => "m" + ++seq });
+
+test("maleta: enviar tira do estoque geral e devolver repõe", () => {
+  const rev = { id: "r1", nome: "Ana", maleta: {} };
+  const prod = { id: "p1", nome: "Anel", quantidade: 5 };
+  const e = MAL.enviar(rev, prod, 3, ctx());
+  assert.equal(e.produto.quantidade, 2);
+  assert.equal(e.rev.maleta.p1, 3);
+  assert.equal(e.mov.tipo, "envio");
+  assert.equal(rev.maleta.p1, undefined); // não altera o original
+  const d = MAL.devolver(e.rev, "p1", e.produto, 2, ctx());
+  assert.equal(d.produto.quantidade, 4);
+  assert.equal(d.rev.maleta.p1, 1);
+  const d2 = MAL.devolver(d.rev, "p1", d.produto, 1, ctx());
+  assert.deepEqual(d2.rev.maleta, {}); // item some quando chega a zero
+});
+
+test("maleta: não envia mais do que o estoque nem devolve mais do que tem", () => {
+  const rev = { id: "r1", maleta: { p1: 1 } };
+  assert.throws(() => MAL.enviar(rev, { id: "p1", nome: "X", quantidade: 2 }, 3, ctx()), /Só há 2/);
+  assert.throws(() => MAL.enviar(rev, { id: "p1", nome: "X", quantidade: 0 }, 1, ctx()), /não tem peças/);
+  assert.throws(() => MAL.enviar(rev, { id: "p1", nome: "X", quantidade: 5 }, 0, ctx()), /maior que zero/);
+  assert.throws(() => MAL.devolver(rev, "p1", { id: "p1", quantidade: 0 }, 2, ctx()), /só tem 1/);
+});
+
+test("maleta: devolver produto excluído só tira da maleta", () => {
+  const d = MAL.devolver({ id: "r1", maleta: { p9: 2 } }, "p9", { id: "p9", excluido: true, quantidade: 0 }, 2, ctx());
+  assert.equal(d.produto, null);
+  assert.deepEqual(d.rev.maleta, {});
+});
+
+test("maleta: vendas, comissão e acerto", () => {
+  const rev = { id: "r1", nome: "Ana", comissao: 0.3, maleta: { p1: 3, p2: 1 } };
+  const v1 = MAL.vender(rev, "p1", { id: "p1", nome: "Anel" }, 2, 10, ctx(100));
+  const v2 = MAL.vender(v1.rev, "p2", { id: "p2", nome: "Colar" }, 1, 20, ctx(200));
+  assert.deepEqual(v2.rev.maleta, { p1: 1 });
+  const movs = [v1.mov, v2.mov];
+  let a = MAL.acerto(movs, v2.rev);
+  assert.equal(a.pecas, 3);
+  perto(a.vendido, 40); perto(a.comissao, 12); perto(a.aReceber, 28);
+  movs.push(MAL.fecharAcerto(v2.rev, a, ctx(300)));
+  const v3 = MAL.vender(v2.rev, "p1", { id: "p1", nome: "Anel" }, 1, 10, ctx(400));
+  movs.push(v3.mov);
+  a = MAL.acerto(movs, v3.rev);
+  assert.equal(a.vendas.length, 1); // só a venda depois do acerto
+  perto(a.aReceber, 7);
+});
+
+test("maleta: soma por produto e totais ignoram revendedores excluídos", () => {
+  const revs = [{ id: "a", maleta: { p1: 2, p2: 1 } }, { id: "b", maleta: { p1: 3 } }, { id: "c", excluido: true, maleta: { p1: 9 } }];
+  const m = MAL.emMaletas(revs);
+  assert.equal(m.get("p1"), 5);
+  assert.equal(m.get("p2"), 1);
+  const t = MAL.totaisMaleta(revs[0], (id) => ({ p1: 10, p2: 5 }[id]));
+  assert.deepEqual(t, { itens: 2, pecas: 3, valor: 25 });
+});
+
+test("pacote formato 2 leva revendedores e lê o formato 1", () => {
+  const pac = S.montarPacote([], { atualizadoEm: 1 }, { revendedores: [{ id: "r" }], movimentos: [{ id: "m" }] });
+  const lido = S.lerPacote(JSON.stringify(pac));
+  assert.equal(lido.revendedores.length, 1);
+  assert.equal(lido.movimentos.length, 1);
+  const antigo = S.lerPacote({ app: "SBCadastro", formato: 1, produtos: [] });
+  assert.deepEqual(antigo.revendedores, []);
+  const f = S.fundirRegistros([{ id: "r", nome: "A", atualizadoEm: 5 }], [{ id: "r", nome: "B", atualizadoEm: 9 }]);
+  assert.equal(f.produtos[0].nome, "B");
+});

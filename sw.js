@@ -1,9 +1,9 @@
 /* SBCadastro — service worker: guarda o app no PC para abrir sem internet.
  * Ao publicar uma versão nova, aumente VERSAO para os PCs atualizarem. */
-const VERSAO = "sbcadastro-v2.0.0";
+const VERSAO = "sbcadastro-v2.1.0";
 const ARQUIVOS = [
   "./", "index.html", "css/app.css", "manifest.webmanifest",
-  "js/config.js", "js/calc.js", "js/csv.js", "js/sync-core.js", "js/db.js", "js/drive.js", "js/grid.js", "js/app.js",
+  "js/config.js", "js/calc.js", "js/csv.js", "js/sync-core.js", "js/maletas.js", "js/db.js", "js/drive.js", "js/grid.js", "js/app.js",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
 ];
 

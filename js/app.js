@@ -3,8 +3,8 @@
  * ========================================================================== */
 (function () {
   "use strict";
-  const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive;
-  const VERSAO = "2.0.0";
+  const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
+  const VERSAO = "2.1.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -43,6 +43,11 @@
     calc: new Map(),         // id → resultado de calcularPreco
     busca: new Map(),        // id → texto normalizado para pesquisa
     visiveis: [],            // lista filtrada/ordenada que está na grade
+    revendedores: new Map(), // id → revendedor (inclui lápides); revendedor.maleta = { produtoId: qtd }
+    movimentos: new Map(),   // id → movimento (envio, devolução, venda, acerto) — imutáveis
+    emMaletas: new Map(),    // produtoId → peças somadas em todas as maletas
+    revSel: null,            // revendedor aberto no ecrã Revendedores
+    revBusca: "",
     config: null,            // partilhada entre PCs (vai para o Drive)
     prefs: null,             // só deste PC
     dispositivo: "",
@@ -74,6 +79,31 @@
     E.busca.set(p.id, semAcento([p.nome, p.codigo, p.codigo_fabri, p.codigo_red, p.observacao, p.tipo].join(" ")));
   }
   function reindexarTudo() { E.calc.clear(); E.busca.clear(); for (const p of E.produtos.values()) if (!p.excluido) indexar(p); }
+
+  const revVivos = () => [...E.revendedores.values()].filter((r) => !r.excluido);
+  const precoDe = (id) => (E.calc.get(id) || {}).venda || 0;
+  function recalcularMaletas() { E.emMaletas = M.emMaletas(E.revendedores.values()); }
+  /** "Ana: 2 · Bia: 1" — quem tem este produto na maleta. */
+  function quemTem(produtoId) {
+    return revVivos().filter((r) => M.qtdNaMaleta(r, produtoId))
+      .map((r) => `${r.nome}: ${M.qtdNaMaleta(r, produtoId)}`).join(" · ");
+  }
+
+  /** Grava revendedores ou movimentos (no PC e marca para enviar ao Drive). */
+  async function gravarColecao(nome, lista) {
+    if (!lista.length) return;
+    const t = agora(), mapa = E[nome];
+    for (const r of lista) {
+      const ant = mapa.get(r.id);
+      r.atualizadoEm = Math.max(t, ant ? (Number(ant.atualizadoEm) || 0) + 1 : 0);
+      r.dispositivo = E.dispositivo;
+      mapa.set(r.id, r);
+    }
+    if (nome === "revendedores") recalcularMaletas();
+    try { await DB.gravar(nome, lista); }
+    catch (err) { toast("Falha ao gravar no PC: " + err.message, "erro"); }
+    Sync.marcarSujo();
+  }
 
   /* ========================================================================
    * TOASTS E JANELAS
@@ -201,7 +231,8 @@
     { chave: "custo_embalagem", titulo: "Emb. (€)", larg: 92, alin: "d", editavel: true, tipo: "euro" },
     { chave: "iva_alfandega", titulo: "Alfândega (€)", larg: 118, alin: "d", editavel: true, tipo: "euro", oculta: true },
     { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + comissão + lucro + IVA) + frete + embalagem + alfândega" },
-    { chave: "quantidade", titulo: "Estoque", larg: 86, alin: "c", editavel: true, tipo: "int" },
+    { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
+    { chave: "maletas", titulo: "Em maletas", larg: 104, alin: "c", editavel: false, calc: true, dica: "Peças nas maletas dos revendedores" },
     { chave: "total", titulo: "Total (€)", larg: 116, alin: "d", editavel: false, calc: true, oculta: true, dica: "Preço de venda × estoque" },
     { chave: "observacao", titulo: "Observações", larg: 240, alin: "", editavel: true, tipo: "texto" },
   ];
@@ -214,6 +245,7 @@
     if (chave === "custo") return c.custo;
     if (chave === "venda") return c.venda;
     if (chave === "total") return c.venda * (p.quantidade || 0);
+    if (chave === "maletas") return E.emMaletas.get(p.id) || 0;
     return 0;
   }
 
@@ -225,6 +257,7 @@
       case "venda": return { texto: C.formatarEuro(valorCalc(p, "venda")), classe: "venda" };
       case "total": return { texto: C.formatarEuro(valorCalc(p, "total")), classe: "calc" };
       case "quantidade": return { texto: fmtInt.format(p.quantidade), classe: "estoque" };
+      case "maletas": { const n = E.emMaletas.get(p.id) || 0; return n ? { texto: fmtInt.format(n), classe: "em-maleta", dica: quemTem(p.id) } : { texto: "—", classe: "vazio-cel" }; }
     }
     const v = p[col.chave];
     switch (col.tipo) {
@@ -413,18 +446,20 @@
 
   function atualizarTotais() {
     const l = E.visiveis;
-    let soma = 0, min = Infinity, max = -Infinity, pecas = 0, total = 0, esg = 0;
+    let soma = 0, min = Infinity, max = -Infinity, pecas = 0, total = 0, esg = 0, mal = 0;
     for (const p of l) {
       const v = E.calc.get(p.id).venda;
       soma += v; if (v < min) min = v; if (v > max) max = v;
       const q = p.quantidade > 0 ? p.quantidade : 0;
       pecas += q; total += v * q; if (!(p.quantidade > 0)) esg++;
+      mal += E.emMaletas.get(p.id) || 0;
     }
     const n = l.length;
     const tot = (r, v) => `<div class="tot"><small>${r}</small><b>${v}</b></div>`;
     $("#totais").innerHTML = [
       tot("Linhas", fmtInt.format(n) + (E.grade && grade.selecao.size ? ` · ${fmtInt.format(grade.selecao.size)} selec.` : "")),
-      tot("Peças", fmtInt.format(pecas)),
+      tot("Estoque geral", fmtInt.format(pecas)),
+      tot("Em maletas", fmtInt.format(mal)),
       tot("Esgotados", fmtInt.format(esg)),
       tot("Média", C.formatarEuro(n ? soma / n : 0)),
       tot("Mín.", C.formatarEuro(n ? min : 0)),
@@ -526,6 +561,7 @@
       const n2 = (x) => numEdicao(x, 2);
       if (col.chave === "custo") inp.value = `= ${n2(p.valor_real)} ÷ ${n2(c.cotacao)}   →   ${C.formatarEuro(c.custo)}`;
       else if (col.chave === "venda") inp.value = `= ${n2(c.custo)} × (1 + ${n2(p.comissao)} + ${n2(p.lucro)} + ${n2(p.iva)}) + ${n2(p.custo_transporte)} + ${n2(p.custo_embalagem)} + ${n2(p.iva_alfandega)}   →   ${C.formatarEuro(c.venda)}`;
+      else if (col.chave === "maletas") inp.value = quemTem(p.id) || "Nenhuma peça em maletas";
       else inp.value = `= ${n2(c.venda)} × ${p.quantidade}   →   ${C.formatarEuro(c.venda * p.quantidade)}`;
       return;
     }
@@ -591,9 +627,11 @@
     const ids = grade.selecionados();
     if (!ids.length) return toast("Selecione uma linha para excluir.");
     const nome = ids.length === 1 ? `<b>${esc(E.produtos.get(ids[0]).nome)}</b>` : `<b>${fmtInt.format(ids.length)} produtos</b>`;
+    const naMaleta = ids.reduce((s, id) => s + (E.emMaletas.get(id) || 0), 0);
     const ok = await confirmar({
       titulo: "Excluir", perigo: true, botao: "Excluir", icone: "lixo",
-      texto: `Excluir ${nome}? A exclusão também é enviada aos outros PCs. Pode desfazer com Ctrl+Z.`,
+      texto: `Excluir ${nome}? A exclusão também é enviada aos outros PCs. Pode desfazer com Ctrl+Z.` +
+        (naMaleta ? `<br><br>Atenção: há <b>${fmtInt.format(naMaleta)} peça(s)</b> destes produtos em maletas de revendedores. Elas continuam na maleta como “produto excluído” até serem devolvidas ou vendidas.` : ""),
     });
     if (!ok) return;
     const lapides = ids.map((id) => Object.assign({}, E.produtos.get(id), { excluido: true }));
@@ -945,11 +983,426 @@
       <header><div><h1>SBCadastro · Relatório de inventário</h1><p>${esc(dataHora(agora()))}${filtros ? " · filtro: " + esc(filtros) : ""}</p></div></header>
       <div class="resumo"><div>Produtos<b>${fmtInt.format(lista.length)}</b></div><div>Peças<b>${fmtInt.format(totalPecas)}</b></div><div>Valor do estoque<b>${esc(C.formatarEuro(totalValor))}</b></div></div>
       ${corpo}</body></html>`;
+    imprimirHtml(html);
+  }
+
+  function imprimirHtml(html) {
     const fr = document.createElement("iframe");
     fr.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
     document.body.appendChild(fr);
     fr.contentDocument.open(); fr.contentDocument.write(html); fr.contentDocument.close();
     setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 1500); }, 150);
+  }
+
+  /* ========================================================================
+   * REVENDEDORES E MALETAS
+   * ===================================================================== */
+  const ctxMov = () => ({ agora: agora(), dispositivo: E.dispositivo, novoId });
+  const iniciais = (n) => String(n || "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join("").toUpperCase() || "?";
+  const movsDe = (id) => [...E.movimentos.values()].filter((m) => m.revendedorId === id).sort((a, b) => b.em - a.em);
+  const itensMaleta = (r) => Object.entries(r.maleta || {}).filter(([, q]) => q > 0).map(([id, q]) => ({ id, q, p: E.produtos.get(id) }))
+    .sort((x, y) => colator.compare(x.p ? x.p.nome : "~", y.p ? y.p.nome : "~"));
+
+  /** Tira do Ctrl+Z as edições destes produtos: o estoque deles mudou por uma maleta. */
+  function esquecerHistorico(ids) {
+    const s = new Set(ids);
+    E.historico = E.historico.filter((h) => ![...h.antes.keys()].some((id) => s.has(id)));
+    $("#btn-desfazer").disabled = !E.historico.length;
+  }
+
+  /** Grava uma operação de maleta: o revendedor, os produtos (estoque geral) e os movimentos. */
+  async function registrarMaleta(rev, ops) {
+    const prods = ops.map((o) => o.produto).filter(Boolean);
+    await gravarColecao("revendedores", [rev]);
+    await gravarColecao("movimentos", ops.map((o) => o.mov));
+    if (prods.length) {
+      esquecerHistorico(prods.map((p) => p.id));
+      await confirmarMudancas(prods, "", { semHistorico: true, refiltrar: false });
+    }
+    grade.redesenhar(); atualizarTotais();
+    if (E.vista === "revendedores") desenharRevendedores();
+  }
+
+  function desenharRevendedores() {
+    const v = $("#vista-revendedores");
+    if (!$("#rev-lista", v)) {
+      v.innerHTML = `
+        <header class="topo">
+          <div class="titulo"><h1>Revendedores</h1><p id="sub-rev">—</p></div>
+          <label class="busca vidro">${ico("busca")}<input id="rev-busca" type="search" placeholder="Pesquisar nome, cidade, telefone…  (Ctrl+F)" autocomplete="off" spellcheck="false"></label>
+          <button class="btn ouro" id="rev-novo" title="Novo revendedor (Alt+N)">${ico("mais")}<span>Novo revendedor</span></button>
+        </header>
+        <div class="rev-layout">
+          <div class="rev-lista vidro" id="rev-lista"></div>
+          <div class="rev-detalhe" id="rev-detalhe"></div>
+        </div>`;
+      $("#rev-busca", v).addEventListener("input", debounce((e) => { E.revBusca = e.target.value; desenharListaRev(); }, 100));
+      $("#rev-busca", v).addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; E.revBusca = ""; desenharListaRev(); } });
+      $("#rev-novo", v).onclick = () => editarRevendedor(null);
+      v.addEventListener("click", (e) => {
+        const item = e.target.closest("[data-rev]");
+        if (item) { E.revSel = item.dataset.rev; desenharListaRev(); desenharDetalheRev(); return; }
+        if (e.target.closest("[data-novo-rev]")) editarRevendedor(null);
+      });
+    }
+    const sel = E.revSel && E.revendedores.get(E.revSel);
+    if (!sel || sel.excluido) E.revSel = (revVivos().sort((a, b) => colator.compare(a.nome, b.nome))[0] || {}).id || null;
+    desenharListaRev();
+    desenharDetalheRev();
+  }
+
+  function desenharListaRev() {
+    const todos = revVivos().sort((a, b) => colator.compare(a.nome, b.nome));
+    const termos = semAcento(E.revBusca).split(/\s+/).filter(Boolean);
+    const lista = termos.length
+      ? todos.filter((r) => { const s = semAcento([r.nome, r.cidade, r.telefone, r.email, r.documento].join(" ")); return termos.every((t) => s.includes(t)); })
+      : todos;
+    let pecas = 0, valor = 0;
+    const tot = new Map();
+    for (const r of todos) { const t = M.totaisMaleta(r, precoDe); tot.set(r.id, t); pecas += t.pecas; valor += t.valor; }
+    $("#sub-rev").textContent = todos.length
+      ? `${fmtInt.format(todos.length)} revendedor(es) · ${fmtInt.format(pecas)} peças em maletas · ${C.formatarEuro(valor)}`
+      : "Cadastre os revendedores e monte as maletas";
+    $("#rev-lista").innerHTML = lista.length ? lista.map((r) => {
+      const t = tot.get(r.id);
+      const sub = [r.cidade, r.telefone].filter(Boolean).join(" · ") || "sem contactos";
+      return `<button class="rev-item${r.id === E.revSel ? " ativo" : ""}" data-rev="${esc(r.id)}">
+        <span class="avatar">${esc(iniciais(r.nome))}</span>
+        <span class="rev-info"><b>${esc(r.nome)}</b><small>${esc(sub)}</small></span>
+        <span class="rev-num"><b>${fmtInt.format(t.pecas)}</b><small>pçs</small></span></button>`;
+    }).join("") : todos.length
+      ? `<p class="nada rev-nada">Nenhum revendedor encontrado.</p>`
+      : `<div class="rev-nada">${ico("pessoas")}<p>Nenhum revendedor ainda.</p><button class="btn ouro pequeno" data-novo-rev>${ico("mais")}<span>Cadastrar o primeiro</span></button></div>`;
+  }
+
+  function desenharDetalheRev() {
+    const box = $("#rev-detalhe");
+    const r = E.revSel && E.revendedores.get(E.revSel);
+    if (!r || r.excluido) {
+      box.innerHTML = `<div class="cartao vidro rev-boas-vindas">${ico("maleta")}<h2>Maletas dos revendedores</h2>
+        <p>Cadastre cada revendedor e escolha os produtos que vão na maleta dele. As peças enviadas saem do <b>estoque geral</b>
+        e voltam quando forem devolvidas. As vendas ficam registadas para o acerto.</p>
+        <button class="btn ouro" data-novo-rev>${ico("mais")}<span>Novo revendedor</span></button></div>`;
+      return;
+    }
+    const t = M.totaisMaleta(r, precoDe);
+    const a = M.acerto([...E.movimentos.values()], r);
+    const itens = itensMaleta(r);
+    const hist = movsDe(r.id).slice(0, 40);
+    const eur = (x) => esc(C.formatarEuro(x || 0));
+    const contato = [r.telefone, r.email, r.cidade, r.documento && `Doc. ${r.documento}`].filter(Boolean).map(esc);
+    const kpi = (rot, val, sub, extra = "") => `<div class="kpi vidro ${extra}"><small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
+    box.innerHTML = `
+      <div class="cartao vidro rev-cab">
+        <div class="rev-cab-topo">
+          <span class="avatar grande">${esc(iniciais(r.nome))}</span>
+          <div class="rev-cab-txt"><h2>${esc(r.nome)}</h2>
+            <p>${contato.join(" · ") || "Sem contactos"} · comissão ${esc(C.formatarPct(r.comissao || 0))}</p>
+            ${r.observacao ? `<p class="obs">${esc(r.observacao)}</p>` : ""}</div>
+          <div class="linha-acoes">
+            <button class="btn pequeno" data-r="editar">${ico("editar")}<span>Editar</span></button>
+            <button class="btn pequeno" data-r="imprimir" ${itens.length ? "" : "disabled"}>${ico("imprimir")}<span>Romaneio</span></button>
+            <button class="btn-ico" data-r="excluir" title="Excluir revendedor">${ico("lixo")}</button>
+          </div>
+        </div>
+        <div class="kpis mini">
+          ${kpi("Peças na maleta", fmtInt.format(t.pecas), `${fmtInt.format(t.itens)} produto(s)`)}
+          ${kpi("Valor da maleta", eur(t.valor), "preço de venda atual", "ouro")}
+          ${kpi("Vendas em aberto", eur(a.vendido), `${fmtInt.format(a.pecas)} peça(s)`)}
+          ${kpi("A receber", eur(a.aReceber), `comissão ${eur(a.comissao)}`)}
+        </div>
+      </div>
+
+      <div class="cartao vidro">
+        <div class="cartao-topo"><h3>Maleta <small>${fmtInt.format(itens.length)} produto(s) · ${fmtInt.format(t.pecas)} pçs</small></h3>
+          <div class="linha-acoes">
+            ${itens.length ? `<button class="btn pequeno" data-r="devolver-tudo">${ico("desfazer")}<span>Devolver tudo</span></button>` : ""}
+            <button class="btn ouro pequeno" data-r="adicionar">${ico("mais")}<span>Adicionar produtos</span></button>
+          </div></div>
+        ${itens.length ? `<div class="tabela-box"><table class="tabela">
+          <thead><tr><th>Código</th><th>Produto</th><th class="c">Qtd.</th><th class="n">Preço</th><th class="n">Total</th><th></th></tr></thead>
+          <tbody>${itens.map(({ id, q, p }) => {
+            const vivo = p && !p.excluido, pr = vivo ? precoDe(id) : 0;
+            return `<tr${vivo ? "" : ' class="morto"'}>
+              <td class="cod">${esc(p ? (p.codigo || p.codigo_fabri || "—") : "—")}</td>
+              <td>${esc(p ? p.nome : "Produto removido")}${vivo ? "" : ' <span class="etiqueta">excluído</span>'}</td>
+              <td class="c"><b>${fmtInt.format(q)}</b></td>
+              <td class="n">${vivo ? eur(pr) : "—"}</td><td class="n">${vivo ? eur(pr * q) : "—"}</td>
+              <td class="acoes"><button class="btn pequeno" data-vender="${esc(id)}" title="Registar venda">${ico("check")}<span>Vendeu</span></button>
+                <button class="btn pequeno fantasma" data-devolver="${esc(id)}" title="Devolver ao estoque geral">${ico("desfazer")}<span>Devolver</span></button></td></tr>`;
+          }).join("")}</tbody>
+          <tfoot><tr><td></td><td>Total</td><td class="c">${fmtInt.format(t.pecas)}</td><td></td><td class="n">${eur(t.valor)}</td><td></td></tr></tfoot>
+        </table></div>`
+        : `<p class="nada">A maleta está vazia. Clique em <b>Adicionar produtos</b> para escolher as peças do estoque geral.</p>`}
+      </div>
+
+      <div class="rev-baixo">
+        <div class="cartao vidro"><h3>Acerto <small>vendas em aberto${a.desde ? " desde " + esc(dataHora(a.desde)) : ""}</small></h3>
+          ${a.vendas.length ? `<div class="acerto">
+              <div><small>Vendido</small><b>${eur(a.vendido)}</b><span>${fmtInt.format(a.pecas)} peça(s)</span></div>
+              <div><small>Comissão (${esc(C.formatarPct(r.comissao || 0))})</small><b>${eur(a.comissao)}</b></div>
+              <div class="ouro"><small>A receber</small><b>${eur(a.aReceber)}</b></div></div>
+            <div class="linha-acoes"><button class="btn ouro pequeno" data-r="acerto">${ico("check")}<span>Registar acerto pago</span></button></div>`
+          : `<p class="nada">Nenhuma venda em aberto. Quando o revendedor vender uma peça, clique em <b>Vendeu</b> na maleta.</p>`}
+        </div>
+        <div class="cartao vidro"><h3>Histórico <small>últimos movimentos</small></h3>
+          <div class="historico">${hist.length ? hist.map((m) => `<div>
+            <span class="tipo t-${esc(m.tipo)}">${esc(M.TIPOS[m.tipo] || m.tipo)}</span>
+            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}`}</span>
+            <b>${m.tipo === "venda" || m.tipo === "acerto" ? eur(m.total) : ""}</b>
+            <small>${esc(dataHora(m.em))}</small></div>`).join("") : `<p class="nada">Sem movimentos ainda.</p>`}</div>
+        </div>
+      </div>`;
+
+    const acoes = {
+      editar: () => editarRevendedor(r.id),
+      imprimir: () => romaneio(r),
+      excluir: () => excluirRevendedor(r),
+      adicionar: () => abrirAdicionar(r.id),
+      "devolver-tudo": () => devolverTudo(r),
+      acerto: () => registrarAcerto(r),
+    };
+    $$("[data-r]", box).forEach((b) => b.onclick = acoes[b.dataset.r]);
+    $$("[data-vender]", box).forEach((b) => b.onclick = () => abrirMovItem("venda", r.id, b.dataset.vender));
+    $$("[data-devolver]", box).forEach((b) => b.onclick = () => abrirMovItem("devolucao", r.id, b.dataset.devolver));
+  }
+
+  function editarRevendedor(id) {
+    const r = id ? E.revendedores.get(id) : null;
+    const v = (k) => esc(r ? r[k] || "" : "");
+    abrirModal({
+      titulo: r ? "Editar revendedor" : "Novo revendedor", icone: "pessoas",
+      corpoHtml: `<div class="form">
+          <label class="f largo"><span>Nome *</span><input class="campo" id="rv-nome" value="${v("nome")}" autocomplete="off"></label>
+          <label class="f"><span>Telefone / WhatsApp</span><input class="campo" id="rv-telefone" value="${v("telefone")}" inputmode="tel" autocomplete="off"></label>
+          <label class="f"><span>E-mail</span><input class="campo" id="rv-email" value="${v("email")}" type="email" autocomplete="off"></label>
+          <label class="f"><span>Cidade / zona</span><input class="campo" id="rv-cidade" value="${v("cidade")}" autocomplete="off"></label>
+          <label class="f"><span>Documento (NIF / CPF)</span><input class="campo" id="rv-documento" value="${v("documento")}" autocomplete="off"></label>
+          <label class="f"><span>Comissão do revendedor</span><span class="sufixo"><input class="campo" id="rv-comissao" value="${esc(numEdicao((r ? r.comissao || 0 : 0) * 100))}" placeholder="ex.: 30"><em>%</em></span></label>
+          <label class="f largo"><span>Observações</span><textarea class="campo" id="rv-obs" rows="2">${v("observacao")}</textarea></label>
+        </div>
+        <p class="ajuda">A comissão é usada no acerto: a receber = vendido − comissão.</p>`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: r ? "Guardar" : "Cadastrar", classe: "ouro", acao: async (el) => {
+            const nome = $("#rv-nome", el).value.trim();
+            if (!nome) throw new Error("Escreva o nome do revendedor.");
+            const txtCom = $("#rv-comissao", el).value.trim();
+            const com = txtCom ? C.parsePercentagem(txtCom, NaN) : 0;
+            if (!Number.isFinite(com) || com < 0 || com > 1) throw new Error("Comissão inválida (use de 0 a 100%).");
+            const campo = (k) => $("#rv-" + k, el).value.trim();
+            const novo = Object.assign({ id: novoId(), maleta: {}, criadoEm: agora() }, r || {}, {
+              nome, telefone: campo("telefone"), email: campo("email"), cidade: campo("cidade"),
+              documento: campo("documento"), comissao: C.arred(com, 6), observacao: $("#rv-obs", el).value.trim(),
+            });
+            await gravarColecao("revendedores", [novo]);
+            E.revSel = novo.id;
+            if (E.vista !== "revendedores") irPara("revendedores"); else desenharRevendedores();
+            toast(r ? "Revendedor atualizado" : `${nome} cadastrado(a)`, "ok");
+          },
+        },
+      ],
+    });
+  }
+
+  async function excluirRevendedor(r) {
+    const t = M.totaisMaleta(r, precoDe);
+    const ok = await confirmar({
+      titulo: "Excluir revendedor", perigo: true, botao: "Excluir", icone: "lixo",
+      texto: `Excluir <b>${esc(r.nome)}</b>?` + (t.pecas ? ` As <b>${fmtInt.format(t.pecas)} peça(s)</b> da maleta voltam para o estoque geral.` : "") +
+        " O histórico de movimentos continua guardado. A exclusão também é enviada aos outros PCs.",
+    });
+    if (!ok) return;
+    const { rev, ops } = devolverItens(r);
+    await registrarMaleta(Object.assign({}, rev, { excluido: true }), ops);
+    E.revSel = null;
+    desenharRevendedores();
+    toast(`${r.nome} excluído(a)`, "ok");
+  }
+
+  function devolverItens(r) {
+    let rev = r;
+    const ops = [];
+    for (const { id, q } of itensMaleta(r)) { const o = M.devolver(rev, id, E.produtos.get(id), q, ctxMov()); rev = o.rev; ops.push(o); }
+    return { rev, ops };
+  }
+
+  async function devolverTudo(r) {
+    const t = M.totaisMaleta(r, precoDe);
+    const ok = await confirmar({
+      titulo: "Devolver tudo", botao: "Devolver tudo", icone: "desfazer",
+      texto: `Devolver as <b>${fmtInt.format(t.pecas)} peça(s)</b> da maleta de <b>${esc(r.nome)}</b> ao estoque geral?`,
+    });
+    if (!ok) return;
+    const { rev, ops } = devolverItens(r);
+    await registrarMaleta(rev, ops);
+    toast(`${fmtInt.format(t.pecas)} peça(s) devolvida(s) ao estoque geral`, "ok");
+  }
+
+  function abrirMovItem(tipo, revId, pid) {
+    const r = E.revendedores.get(revId), p = E.produtos.get(pid);
+    const tem = M.qtdNaMaleta(r, pid);
+    const venda = tipo === "venda";
+    const preco = p && !p.excluido ? precoDe(pid) : 0;
+    const nome = p ? p.nome : "Produto removido";
+    const lerQtd = (el) => Math.trunc(C.avaliarExpressao($("#mv-qtd", el).value, NaN));
+    const lerPreco = (el) => C.avaliarExpressao($("#mv-preco", el).value, NaN);
+    abrirModal({
+      titulo: venda ? "Registar venda" : "Devolver ao estoque geral", icone: venda ? "check" : "desfazer",
+      corpoHtml: `<p><b>${esc(nome)}</b> · na maleta de ${esc(r.nome)}: <b>${fmtInt.format(tem)}</b> peça(s)</p>
+        <div class="form">
+          <label class="f"><span>Quantidade</span><input class="campo" id="mv-qtd" value="${venda ? 1 : tem}" inputmode="numeric" autocomplete="off"></label>
+          ${venda ? `<label class="f"><span>Preço de venda unitário</span><span class="sufixo"><input class="campo" id="mv-preco" value="${esc(numEdicao(preco, 2))}" autocomplete="off"><em>€</em></span></label>` : ""}
+        </div>
+        ${venda ? `<div class="resultado" id="mv-prev">—</div>` : `<p class="ajuda">As peças voltam para o estoque geral do produto.</p>`}`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        {
+          texto: venda ? "Registar venda" : "Devolver", classe: "ouro", acao: async (el) => {
+            const q = lerQtd(el), atual = E.revendedores.get(revId);
+            let o;
+            if (venda) {
+              const pu = lerPreco(el);
+              if (!Number.isFinite(pu) || pu < 0) throw new Error("Preço inválido.");
+              o = M.vender(atual, pid, E.produtos.get(pid), q, C.arred(pu, 2), ctxMov());
+            } else o = M.devolver(atual, pid, E.produtos.get(pid), q, ctxMov());
+            await registrarMaleta(o.rev, [o]);
+            toast(venda ? `Venda registada: ${o.mov.qtd}× ${nome}` : `${o.mov.qtd} peça(s) devolvida(s) ao estoque geral`, "ok");
+          },
+        },
+      ],
+      aoAbrir: (el) => {
+        if (!venda) return;
+        const prev = () => {
+          const q = lerQtd(el), pu = lerPreco(el);
+          $("#mv-prev", el).innerHTML = q > 0 && Number.isFinite(pu) ? `Total da venda: <b>${esc(C.formatarEuro(q * pu))}</b>` : "—";
+        };
+        $$("input", el).forEach((i) => i.addEventListener("input", prev));
+        prev();
+      },
+    });
+  }
+
+  function abrirAdicionar(revId) {
+    if (!E.calc.size) return toast("Ainda não há produtos cadastrados.");
+    let adicionadas = 0;
+    const el = abrirModal({
+      titulo: `Adicionar à maleta · ${E.revendedores.get(revId).nome}`, icone: "maleta", largo: true,
+      corpoHtml: `<label class="busca vidro ad-busca">${ico("busca")}<input id="ad-busca" type="search" placeholder="Pesquisar nome ou código… (Enter com o código exato põe 1 peça)" autocomplete="off" spellcheck="false"></label>
+        <label class="check"><input type="checkbox" id="ad-so-estoque" checked> Mostrar só produtos com estoque geral</label>
+        <div class="ad-lista" id="ad-lista"></div>
+        <div class="resultado" id="ad-res">Escolha a quantidade e clique em <b>+</b> para pôr na maleta.</div>`,
+      botoes: [{ texto: "Concluir", classe: "" }],
+    });
+    const lista = $("#ad-lista", el), busca = $("#ad-busca", el);
+
+    const desenhar = () => {
+      const termos = semAcento(busca.value).split(/\s+/).filter(Boolean);
+      const so = $("#ad-so-estoque", el).checked;
+      const res = [];
+      for (const p of E.produtos.values()) {
+        if (p.excluido || (so && !(p.quantidade > 0))) continue;
+        if (termos.length && !termos.every((t) => E.busca.get(p.id).includes(t))) continue;
+        res.push(p);
+      }
+      res.sort((a, b) => colator.compare(a.nome, b.nome));
+      const mostra = res.slice(0, 80);
+      const rev = E.revendedores.get(revId);
+      const topo = lista.scrollTop;
+      lista.innerHTML = mostra.length ? mostra.map((p) => {
+        const tem = M.qtdNaMaleta(rev, p.id), pode = p.quantidade > 0;
+        return `<div class="ad-item${pode ? "" : " sem"}" data-id="${esc(p.id)}">
+          <span class="ad-cod">${esc(p.codigo || p.codigo_fabri || "—")}</span>
+          <span class="ad-nome" title="${esc(p.nome)}">${esc(p.nome)}<small>${esc(p.tipo)} · ${esc(C.formatarEuro(precoDe(p.id)))}</small></span>
+          <span class="ad-num"><b>${fmtInt.format(p.quantidade)}</b><small>no estoque</small></span>
+          <span class="ad-num">${tem ? `<b class="ouro">${fmtInt.format(tem)}</b><small>na maleta</small>` : ""}</span>
+          <input class="campo ad-qtd" value="1" inputmode="numeric" aria-label="Quantidade" ${pode ? "" : "disabled"}>
+          <button class="btn-ico ad-mais" data-add title="Pôr na maleta" ${pode ? "" : "disabled"}>${ico("mais")}</button></div>`;
+      }).join("") + (res.length > mostra.length ? `<p class="nada">A mostrar ${mostra.length} de ${fmtInt.format(res.length)}. Escreva mais para filtrar.</p>` : "")
+        : `<p class="nada">Nenhum produto encontrado${so ? " com estoque geral" : ""}.</p>`;
+      lista.scrollTop = topo;
+    };
+
+    const adicionar = async (id, q) => {
+      try {
+        const o = M.enviar(E.revendedores.get(revId), E.produtos.get(id), q, ctxMov());
+        await registrarMaleta(o.rev, [o]);
+        adicionadas += o.mov.qtd;
+        $("#ad-res", el).innerHTML = `${ico("check")} <b>${esc(o.mov.qtd)}× ${esc(o.mov.nome)}</b> na maleta · ${fmtInt.format(adicionadas)} peça(s) adicionada(s) agora`;
+        desenhar();
+      } catch (err) { toast(err.message, "erro"); }
+    };
+    const qtdDe = (item) => Math.trunc(C.avaliarExpressao($(".ad-qtd", item).value, NaN));
+
+    busca.addEventListener("input", debounce(() => { lista.scrollTop = 0; desenhar(); }, 100));
+    $("#ad-so-estoque", el).addEventListener("change", desenhar);
+    busca.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault(); e.stopPropagation();
+      const txt = semAcento(busca.value.trim());
+      if (!txt) return;
+      const exato = vivos().filter((p) => [p.codigo, p.codigo_fabri, p.codigo_red].some((c) => c && semAcento(c) === txt));
+      const itens = $$(".ad-item:not(.sem)", lista);
+      const alvo = exato.length === 1 ? exato[0].id : itens.length === 1 ? itens[0].dataset.id : null;
+      if (!alvo) return toast(exato.length > 1 ? "Há vários produtos com esse código." : "Escolha o produto na lista.");
+      busca.value = "";
+      adicionar(alvo, 1).then(() => busca.focus());
+    });
+    lista.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-add]");
+      if (!b) return;
+      const item = b.closest(".ad-item");
+      adicionar(item.dataset.id, qtdDe(item));
+    });
+    lista.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !e.target.classList.contains("ad-qtd")) return;
+      e.preventDefault(); e.stopPropagation();
+      const item = e.target.closest(".ad-item");
+      adicionar(item.dataset.id, qtdDe(item));
+    });
+    desenhar();
+    busca.focus();
+  }
+
+  async function registrarAcerto(r) {
+    const a = M.acerto([...E.movimentos.values()], r);
+    if (!a.vendas.length) return;
+    const eur = (x) => esc(C.formatarEuro(x));
+    const ok = await confirmar({
+      titulo: "Registar acerto", botao: "Confirmar acerto", icone: "check",
+      texto: `Confirmar o acerto de <b>${esc(r.nome)}</b>: ${fmtInt.format(a.pecas)} peça(s) vendidas, total ${eur(a.vendido)},
+        comissão ${eur(a.comissao)}, <b>a receber ${eur(a.aReceber)}</b>?`,
+    });
+    if (!ok) return;
+    await gravarColecao("movimentos", [M.fecharAcerto(r, a, ctxMov())]);
+    desenharRevendedores();
+    toast("Acerto registado", "ok");
+  }
+
+  function romaneio(r) {
+    const itens = itensMaleta(r);
+    if (!itens.length) return toast("A maleta está vazia.");
+    let pecas = 0, total = 0;
+    const linhas = itens.map(({ q, p, id }) => {
+      const vivo = p && !p.excluido, pr = vivo ? precoDe(id) : 0;
+      pecas += q; total += pr * q;
+      return `<tr><td>${esc(p ? (p.codigo || p.codigo_fabri || "") : "")}</td><td>${esc(p ? p.nome : "Produto removido")}</td><td>${esc(p ? p.tipo : "")}</td>
+        <td class="n">${q}</td><td class="n">${vivo ? esc(C.formatarEuro(pr)) : "—"}</td><td class="n">${vivo ? esc(C.formatarEuro(pr * q)) : "—"}</td></tr>`;
+    }).join("");
+    const contato = [r.telefone, r.email, r.cidade, r.documento && `Doc. ${r.documento}`].filter(Boolean).map(esc).join(" · ");
+    imprimirHtml(`<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Maleta — ${esc(r.nome)}</title><style>
+      body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
+      header{border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:14px}
+      h1{font:600 24px Georgia,serif;margin:0;color:#8a6812} header p{margin:2px 0 0;color:#555}
+      table{width:100%;border-collapse:collapse} th,td{padding:5px 8px;border-bottom:1px solid #e5dfd0;text-align:left}
+      th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#666} .n{text-align:right;font-variant-numeric:tabular-nums}
+      tfoot td{font-weight:600;border-bottom:0} .ass{display:flex;gap:40px;margin-top:60px} .ass div{flex:1;border-top:1px solid #333;padding-top:6px;color:#444}
+      @page{margin:14mm} tr{break-inside:avoid}</style></head><body>
+      <header><h1>SBCadastro · Maleta de ${esc(r.nome)}</h1><p>${contato}${contato ? " · " : ""}${esc(dataHora(agora()))}</p></header>
+      <table><thead><tr><th>Código</th><th>Produto</th><th>Categoria</th><th class="n">Qtd.</th><th class="n">Preço</th><th class="n">Total</th></tr></thead>
+      <tbody>${linhas}</tbody><tfoot><tr><td></td><td>${itens.length} produto(s)</td><td></td><td class="n">${pecas}</td><td></td><td class="n">${esc(C.formatarEuro(total))}</td></tr></tfoot></table>
+      <div class="ass"><div>Entregue por</div><div>Recebido por (${esc(r.nome)})</div></div></body></html>`);
   }
 
   /* ========================================================================
@@ -993,7 +1446,8 @@
         </div>
         <h3 class="titulo-sec">Preço</h3>
         <div class="form">
-          ${campo("valor_real", "Valor de compra", "R$")}${campo("quantidade", "Estoque", "pçs")}
+          ${campo("valor_real", "Valor de compra", "R$")}${campo("quantidade", "Estoque geral", "pçs")}
+          ${E.emMaletas.get(p.id) ? `<div class="f largo"><span>Em maletas (${fmtInt.format(E.emMaletas.get(p.id))} pçs)</span><div class="nota-maleta">${esc(quemTem(p.id))}</div></div>` : ""}
           ${campo("comissao", "Comissão", "%")}${campo("lucro", "Lucro", "%")}
           ${campo("iva", "IVA", "%")}${campo("custo_transporte", "Frete", "€")}
           ${campo("custo_embalagem", "Embalagem", "€")}${campo("iva_alfandega", "IVA alfândega", "€")}
@@ -1046,11 +1500,14 @@
     const maxCat = Math.max(1, ...cats.map((c) => c[1].valor));
     const topo = lista.slice().sort((a, b) => E.calc.get(b.id).venda - E.calc.get(a.id).venda).slice(0, 8);
     const kpi = (rot, val, sub, icone, extra = "") => `<div class="kpi vidro ${extra}">${ico(icone)}<small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
+    const revs = revVivos().map((r) => ({ r, t: M.totaisMaleta(r, precoDe) })).sort((a, b) => b.t.valor - a.t.valor);
+    const malPecas = revs.reduce((s, x) => s + x.t.pecas, 0), malValor = revs.reduce((s, x) => s + x.t.valor, 0);
     $("#vista-painel").innerHTML = `
       <header class="topo"><div class="titulo"><h1>Painel</h1><p>Resumo de todo o inventário · ${esc(Sync.resumo())}</p></div></header>
       <div class="kpis">
         ${kpi("Produtos", fmtInt.format(lista.length), `${porCat.size} categoria(s)`, "diamante")}
-        ${kpi("Peças em estoque", fmtInt.format(pecas), `média ${lista.length ? fmtInt.format(Math.round(pecas / lista.length)) : 0} por produto`, "camadas")}
+        ${kpi("Estoque geral", fmtInt.format(pecas), `média ${lista.length ? fmtInt.format(Math.round(pecas / lista.length)) : 0} peças por produto`, "camadas")}
+        <div class="kpi vidro clicavel" id="kpi-mal">${ico("maleta")}<small>Em maletas</small><b>${fmtInt.format(malPecas)}</b><span>${esc(C.formatarEuro(malValor))} · ${revs.length} revendedor(es)</span></div>
         ${kpi("Valor de venda do estoque", esc(C.formatarEuro(valor)), `custo ${esc(C.formatarEuro(custo))}`, "painel", "ouro")}
         ${kpi("Lucro potencial", esc(C.formatarEuro(lucro)), `margem média ${esc(C.formatarPct(lista.length ? somaLucro / lista.length : 0))}`, "calc")}
         <div class="kpi vidro clicavel" id="kpi-esg">${ico("alerta")}<small>Esgotados</small><b>${fmtInt.format(esg)}</b><span>clique para ver a lista</span></div>
@@ -1061,7 +1518,11 @@
             <span class="trilho"><i style="width:${Math.max(2, (k.valor / maxCat) * 100)}%"></i></span><b>${esc(C.formatarEuro(k.valor))}</b></div>`).join("") : `<p class="nada">Sem dados ainda.</p>`}</div></div>
         <div class="cartao vidro"><h3>Peças de maior valor</h3>
           <div class="lista-simples">${topo.length ? topo.map((p) => `<div><span title="${esc(p.nome)}">${esc(p.nome)}</span><b>${esc(C.formatarEuro(E.calc.get(p.id).venda))}</b></div>`).join("") : `<p class="nada">Sem dados ainda.</p>`}</div></div>
+        <div class="cartao vidro"><h3>Maletas dos revendedores <small>valor de venda</small></h3>
+          <div class="lista-simples">${revs.length ? revs.slice(0, 10).map(({ r, t }) => `<div class="clicavel" data-abrir-rev="${esc(r.id)}"><span title="${esc(r.nome)}">${esc(r.nome)} <small>· ${fmtInt.format(t.pecas)} pçs</small></span><b>${esc(C.formatarEuro(t.valor))}</b></div>`).join("") : `<p class="nada">Nenhum revendedor cadastrado.</p>`}</div></div>
       </div>`;
+    $("#kpi-mal").onclick = () => irPara("revendedores");
+    $$("[data-abrir-rev]").forEach((d) => d.onclick = () => { E.revSel = d.dataset.abrirRev; irPara("revendedores"); });
     $("#kpi-esg").onclick = () => { limparFiltros(); F.estoque = "sem"; $("#f-estoque").value = "sem"; irPara("produtos"); aplicarFiltros(); };
   }
 
@@ -1213,7 +1674,7 @@
   }
 
   function exportarJSON() {
-    const pac = SC.montarPacote([...E.produtos.values()], E.config);
+    const pac = SC.montarPacote([...E.produtos.values()], E.config, { revendedores: [...E.revendedores.values()], movimentos: [...E.movimentos.values()] });
     baixarArquivo(`sbcadastro-copia-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(pac), "application/json");
     toast("Cópia completa exportada", "ok");
   }
@@ -1224,13 +1685,18 @@
     let pac;
     try { pac = SC.lerPacote(await lerTexto(file)); } catch (err) { return toast(err.message, "erro"); }
     const prods = pac.produtos.filter((p) => !p.excluido).map((p) => C.normalizarProduto(p, E.config));
+    const revs = pac.revendedores.filter((r) => !r.excluido);
     const ok = await confirmar({
       titulo: "Restaurar cópia", perigo: true, botao: "Restaurar",
-      texto: `A cópia de <b>${esc(dataHora(pac.geradoEm))}</b> tem <b>${fmtInt.format(prods.length)}</b> produtos. Os produtos atuais que não estão na cópia serão excluídos (também nos outros PCs). Continuar?`,
+      texto: `A cópia de <b>${esc(dataHora(pac.geradoEm))}</b> tem <b>${fmtInt.format(prods.length)}</b> produtos e <b>${fmtInt.format(revs.length)}</b> revendedores. Os produtos e revendedores atuais que não estão na cópia serão excluídos (também nos outros PCs). Continuar?`,
     });
     if (!ok) return;
     const ids = new Set(prods.map((p) => p.id));
     const lista = prods.concat(vivos().filter((p) => !ids.has(p.id)).map((p) => Object.assign({}, p, { excluido: true })));
+    const idsRev = new Set(revs.map((r) => r.id));
+    await gravarColecao("revendedores", revs.map((r) => Object.assign({}, r))
+      .concat(revVivos().filter((r) => !idsRev.has(r.id)).map((r) => Object.assign({}, r, { excluido: true }))));
+    await gravarColecao("movimentos", pac.movimentos.filter((m) => !E.movimentos.has(m.id)).map((m) => Object.assign({}, m)));
     if (pac.config) await salvarConfig(Object.assign({}, configPadrao(), pac.config));
     reindexarTudo(); montarFiltroCategorias();
     await confirmarMudancas(lista, "restaurar cópia");
@@ -1243,7 +1709,8 @@
     if (!n) return toast("Não há produtos para apagar.");
     abrirModal({
       titulo: "Apagar todos os produtos", icone: "alerta", perigo: true,
-      corpoHtml: `<p>Isto exclui os <b>${fmtInt.format(n)}</b> produtos deste PC <b>e dos outros PCs</b> na próxima sincronização.
+      corpoHtml: `<p>Isto exclui os <b>${fmtInt.format(n)}</b> produtos deste PC <b>e dos outros PCs</b> na próxima sincronização,
+        e esvazia as maletas dos revendedores (os revendedores e o histórico ficam).
         Os backups diários do Drive continuam disponíveis. Escreva <b>APAGAR</b> para confirmar.</p>
         <input class="campo" id="z-conf" placeholder="APAGAR" autocomplete="off">`,
       botoes: [
@@ -1251,8 +1718,10 @@
         {
           texto: "Apagar tudo", classe: "perigo", acao: async (el) => {
             if ($("#z-conf", el).value.trim().toUpperCase() !== "APAGAR") throw new Error("Escreva APAGAR para confirmar.");
-            await confirmarMudancas(vivos().map((p) => Object.assign({}, p, { excluido: true })), "apagar todos");
-            toast(`${fmtInt.format(n)} produtos apagados`, "ok", { texto: "Desfazer", fn: desfazer });
+            await gravarColecao("revendedores", revVivos().filter((r) => Object.keys(r.maleta || {}).length).map((r) => Object.assign({}, r, { maleta: {} })));
+            await confirmarMudancas(vivos().map((p) => Object.assign({}, p, { excluido: true })), "apagar todos", { semHistorico: true });
+            E.historico = []; $("#btn-desfazer").disabled = true;
+            toast(`${fmtInt.format(n)} produtos apagados`, "ok");
             desenharConfig();
           },
         },
@@ -1331,10 +1800,26 @@
             await DB.apagarProdutos(fusao.paraApagarLocal);
             recebidos = fusao.paraGravarLocal.length;
           }
+          // revendedores e movimentos: mesma regra (vence a alteração mais recente)
+          const extra = {};
+          let remotoExtra = false, recebidosRev = 0;
+          for (const nome of ["revendedores", "movimentos"]) {
+            const f = SC.fundirRegistros([...E[nome].values()], remoto ? remoto[nome] : []);
+            for (const r of f.paraGravarLocal) E[nome].set(r.id, r);
+            for (const id of f.paraApagarLocal) E[nome].delete(id);
+            await DB.gravar(nome, f.paraGravarLocal);
+            await DB.apagar(nome, f.paraApagarLocal);
+            recebidosRev += f.paraGravarLocal.length;
+            remotoExtra = remotoExtra || f.remotoDesatualizado;
+            extra[nome] = f.produtos;
+          }
+          if (recebidosRev) recalcularMaletas();
+          recebidos += recebidosRev;
           if (fc.mudouLocal) { E.config = Object.assign(configPadrao(), fc.config); await DB.gravarMeta("config", E.config); montarFiltroCategorias(); }
           if (recebidos || fc.mudouLocal) { reindexarTudo(); aplicarFiltros(); if (E.gavetaId) desenharGaveta(); }
-          if (!remoto || fusao.remotoDesatualizado || fc.remotoDesatualizado) {
-            const texto = JSON.stringify(SC.montarPacote(fusao.produtos, E.config));
+          if (recebidos && E.vista === "revendedores") desenharRevendedores();
+          if (!remoto || fusao.remotoDesatualizado || fc.remotoDesatualizado || remotoExtra) {
+            const texto = JSON.stringify(SC.montarPacote(fusao.produtos, E.config, extra));
             this.meta.modificadoEm = await Drive.enviar(texto);
           } else this.meta.modificadoEm = r.modificadoEm;
           try { await Drive.backupDiario(); } catch (err) { console.warn("backup diário falhou", err); }
@@ -1392,6 +1877,7 @@
     $$(".vista").forEach((s) => s.classList.toggle("ativa", s.id === "vista-" + vista));
     if (vista === "painel") desenharPainel();
     if (vista === "config") desenharConfig();
+    if (vista === "revendedores") desenharRevendedores();
     if (vista === "produtos") { grade.redesenhar(); grade.focar(); } else fecharGaveta();
   }
 
@@ -1437,13 +1923,14 @@
         if (E.gavetaId && !grade.editando()) { e.preventDefault(); return fecharGaveta(); }
       }
       if (!$("#modal-fundo").hidden) return;
-      if (e.altKey && ["1", "2", "3"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "painel", "config"][Number(e.key) - 1]); }
+      if (e.altKey && ["1", "2", "3", "4"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "revendedores", "painel", "config"][Number(e.key) - 1]); }
       // Ctrl+N é reservado pelo Chrome (janela nova) — Alt+N funciona sempre
-      if (e.altKey && !ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); return novo(); }
+      if (e.altKey && !ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); return E.vista === "revendedores" ? editarRevendedor(null) : novo(); }
       if (!ctrl) return;
       const k = e.key.toLowerCase();
       if (k === "s") { e.preventDefault(); return Sync.executar(true); }
       if (k === "n") { e.preventDefault(); return novo(); }
+      if (k === "f" && E.vista === "revendedores") { e.preventDefault(); return $("#rev-busca").focus(); }
       if (k === "f") { e.preventDefault(); irPara("produtos"); return $("#busca").focus(); }
       if (E.vista !== "produtos") return;
       if (k === "d" && !emCampo) { e.preventDefault(); return duplicar(); }
@@ -1466,6 +1953,9 @@
     E.config = Object.assign(configPadrao(), await DB.lerMeta("config", {}));
     const lista = await DB.todosProdutos();
     for (const p of lista) E.produtos.set(p.id, p);
+    for (const r of await DB.todos("revendedores")) E.revendedores.set(r.id, r);
+    for (const m of await DB.todos("movimentos")) E.movimentos.set(m.id, m);
+    recalcularMaletas();
     reindexarTudo();
 
     montarFiltroCategorias();

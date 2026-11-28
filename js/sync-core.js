@@ -1,7 +1,8 @@
 /* =============================================================================
  * SBCadastro — Lógica de fusão entre PCs (pura, testável no Node).
  *
- * Cada produto tem `atualizadoEm` (ms). Ao sincronizar, para cada id vence a
+ * Vale para produtos, revendedores e movimentos.
+ * Cada registo tem `atualizadoEm` (ms). Ao sincronizar, para cada id vence a
  * versão mais recente. Exclusões viram "lápides" (excluido: true) para que um
  * PC não ressuscite um produto apagado noutro. Lápides com mais de
  * LAPIDE_DIAS são descartadas.
@@ -10,7 +11,7 @@
   "use strict";
 
   const LAPIDE_DIAS = 180;
-  const FORMATO = 1;
+  const FORMATO = 2; // 2: + revendedores e movimentos (lê também o formato 1)
 
   /** true se `a` deve vencer `b`. Desempate determinístico em todos os PCs. */
   function venceA(a, b) {
@@ -68,8 +69,10 @@
     return { config: remoto, mudouLocal: true, remotoDesatualizado: false };
   }
 
-  function montarPacote(produtos, config) {
-    return { app: "SBCadastro", formato: FORMATO, geradoEm: Date.now(), config, produtos };
+  function montarPacote(produtos, config, extra) {
+    const x = extra || {};
+    return { app: "SBCadastro", formato: FORMATO, geradoEm: Date.now(), config, produtos,
+      revendedores: x.revendedores || [], movimentos: x.movimentos || [] };
   }
 
   function lerPacote(json) {
@@ -80,10 +83,12 @@
     if (obj.formato > FORMATO) {
       throw new Error("Os dados no Drive foram gravados por uma versão mais nova do SBCadastro. Atualize este PC (Ctrl+F5).");
     }
+    if (!Array.isArray(obj.revendedores)) obj.revendedores = [];
+    if (!Array.isArray(obj.movimentos)) obj.movimentos = [];
     return obj;
   }
 
-  const api = { LAPIDE_DIAS, venceA, fundirProdutos, fundirConfig, montarPacote, lerPacote };
+  const api = { LAPIDE_DIAS, venceA, fundirProdutos, fundirRegistros: fundirProdutos, fundirConfig, montarPacote, lerPacote };
   root.SBSyncCore = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

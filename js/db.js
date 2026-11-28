@@ -1,13 +1,16 @@
 /* =============================================================================
  * SBCadastro — Armazenamento local (IndexedDB do navegador).
  * Tudo é gravado na hora no PC; a sincronização com o Drive é feita à parte.
- *   store "produtos": { id, ...campos }
- *   store "meta":     chave → valor  (config, prefs, sync, dispositivo)
+ *   store "produtos":     { id, ...campos }
+ *   store "revendedores": { id, nome, ..., maleta: { produtoId: qtd } }
+ *   store "movimentos":   { id, tipo, revendedorId, produtoId, qtd, em, ... }
+ *   store "meta":         chave → valor  (config, sync)
  * ========================================================================== */
 (function (root) {
   "use strict";
   const NOME = "sbcadastro";
-  const VERSAO = 1;
+  const VERSAO = 2;
+  const COLECOES = ["produtos", "revendedores", "movimentos"];
   let dbPromise = null;
 
   function abrir() {
@@ -16,7 +19,7 @@
       const req = indexedDB.open(NOME, VERSAO);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains("produtos")) db.createObjectStore("produtos", { keyPath: "id" });
+        for (const c of COLECOES) if (!db.objectStoreNames.contains(c)) db.createObjectStore(c, { keyPath: "id" });
         if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
       };
       req.onsuccess = () => resolve(req.result);
@@ -33,36 +36,33 @@
     return new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = tx.onabort = () => rej(tx.error); });
   }
 
-  async function todosProdutos() {
+  async function todos(colecao) {
     const db = await abrir();
-    return prom(db.transaction("produtos").objectStore("produtos").getAll());
+    return prom(db.transaction(colecao).objectStore(colecao).getAll());
   }
 
-  /** Grava vários produtos numa única transação (rápido mesmo com milhares). */
-  async function gravarProdutos(lista) {
+  /** Grava vários registos numa única transação (rápido mesmo com milhares). */
+  async function gravar(colecao, lista) {
     if (!lista.length) return;
     const db = await abrir();
-    const tx = db.transaction("produtos", "readwrite");
-    const st = tx.objectStore("produtos");
+    const tx = db.transaction(colecao, "readwrite");
+    const st = tx.objectStore(colecao);
     for (const p of lista) st.put(p);
     return fim(tx);
   }
 
-  async function apagarProdutos(ids) {
+  async function apagar(colecao, ids) {
     if (!ids.length) return;
     const db = await abrir();
-    const tx = db.transaction("produtos", "readwrite");
-    const st = tx.objectStore("produtos");
+    const tx = db.transaction(colecao, "readwrite");
+    const st = tx.objectStore(colecao);
     for (const id of ids) st.delete(id);
     return fim(tx);
   }
 
-  async function limparProdutos() {
-    const db = await abrir();
-    const tx = db.transaction("produtos", "readwrite");
-    tx.objectStore("produtos").clear();
-    return fim(tx);
-  }
+  const todosProdutos = () => todos("produtos");
+  const gravarProdutos = (lista) => gravar("produtos", lista);
+  const apagarProdutos = (ids) => apagar("produtos", ids);
 
   async function lerMeta(chave, padrao) {
     const db = await abrir();
@@ -85,5 +85,5 @@
     return false;
   }
 
-  root.SBDB = { abrir, todosProdutos, gravarProdutos, apagarProdutos, limparProdutos, lerMeta, gravarMeta, pedirPersistencia };
+  root.SBDB = { abrir, COLECOES, todos, gravar, apagar, todosProdutos, gravarProdutos, apagarProdutos, lerMeta, gravarMeta, pedirPersistencia };
 })(globalThis);
