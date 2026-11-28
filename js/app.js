@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.8.0";
+  const VERSAO = "2.8.1";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -311,17 +311,17 @@
    * ===================================================================== */
   const COLUNAS = [
     { chave: "_n", titulo: "#", larg: 66, alin: "c", editavel: false, ordenavel: false, fixa: true },
-    { chave: "codigo", titulo: "Cód. interno", larg: 112, alin: "c", editavel: true, tipo: "texto" },
     { chave: "codigo_fabri", titulo: "Cód. fabr.", larg: 112, alin: "c", editavel: true, tipo: "texto" },
     { chave: "codigo_red", titulo: "Código RED", larg: 110, alin: "c", editavel: true, tipo: "texto" },
+    { chave: "codigo", titulo: "Cód. interno", larg: 112, alin: "c", editavel: true, tipo: "texto" },
     { chave: "nome", titulo: "Nome do produto", larg: 270, alin: "", editavel: true, tipo: "texto", fixa: true },
     { chave: "quantidade", titulo: "Estoque geral", larg: 112, alin: "c", editavel: true, tipo: "int", dica: "Peças no estoque geral (fora das maletas)" },
     { chave: "venda", titulo: "Preço venda (€)", larg: 138, alin: "d", editavel: false, calc: true, dica: "Custo × (1 + lucro + IVA) + frete + embalagem + alfândega + equilíbrio" },
+    { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
+    { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
+    { chave: "lucro", titulo: "Lucro", larg: 86, alin: "c", editavel: true, tipo: "pct" },
     { chave: "equilibrio", titulo: "Equilíbrio (€)", larg: 116, alin: "d", editavel: true, tipo: "euro", dica: "Valor em € somado ao preço final, fora o lucro (ex.: 50 € → 52 €)" },
     { chave: "tipo", titulo: "Categoria", larg: 132, alin: "c", editavel: true, tipo: "opcao", opcoes: () => E.config.categorias },
-    { chave: "valor_real", titulo: "Valor (R$)", larg: 112, alin: "d", editavel: true, tipo: "real" },
-    { chave: "custo", titulo: "Custo (€)", larg: 104, alin: "d", editavel: false, calc: true, dica: "Valor (R$) ÷ cotação" },
-    { chave: "lucro", titulo: "Lucro", larg: 86, alin: "c", editavel: true, tipo: "pct" },
     { chave: "iva", titulo: "IVA", larg: 80, alin: "c", editavel: true, tipo: "pct" },
     { chave: "custo_transporte", titulo: "Frete (€)", larg: 98, alin: "d", editavel: true, tipo: "euro" },
     { chave: "custo_embalagem", titulo: "Emb. (€)", larg: 92, alin: "d", editavel: true, tipo: "euro" },
