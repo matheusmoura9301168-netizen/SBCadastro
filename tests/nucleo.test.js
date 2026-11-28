@@ -255,3 +255,10 @@ test("relatório: desde quando as peças estão na maleta (saem as mais antigas 
   assert.deepEqual(r.find((x) => x.produtoId === "p9"), { revendedorId: "a", produtoId: "p9", qtd: 1, desde: null }); // sem histórico
   assert.equal(r.length, 2);
 });
+
+test("produto: lista de fotos (máx. 6) e leitura do formato antigo com uma foto", () => {
+  assert.deepEqual(C.normalizarProduto({ nome: "a", foto: "abc" }).fotos, ["abc"]);
+  assert.deepEqual(C.normalizarProduto({ nome: "a" }).fotos, []);
+  assert.equal(C.normalizarProduto({ nome: "a", fotos: ["1", "2", "3", "4", "5", "6", "7"] }).fotos.length, 6);
+  assert.equal("foto" in C.normalizarProduto({ nome: "a", foto: "abc" }), false);
+});

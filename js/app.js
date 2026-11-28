@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.5.2";
+  const VERSAO = "2.5.3";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -236,10 +236,20 @@
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
+  /** Vários ficheiros de uma vez (ex.: fotos). Devolve [] se cancelar. */
+  function escolherArquivos(accept) {
+    return new Promise((res) => {
+      const inp = $("#arquivo");
+      inp.value = ""; inp.accept = accept; inp.multiple = true;
+      inp.onchange = () => { const l = [...inp.files]; inp.multiple = false; res(l); };
+      inp.click();
+    });
+  }
+
   function escolherArquivo(accept) {
     return new Promise((res) => {
       const inp = $("#arquivo");
-      inp.value = ""; inp.accept = accept;
+      inp.value = ""; inp.accept = accept; inp.multiple = false;
       inp.onchange = () => res(inp.files[0] || null);
       inp.click();
     });
@@ -712,7 +722,7 @@
     const cods = reservarCodigos(ids.length);
     const copias = ids.map((id, k) => {
       const o = E.produtos.get(id);
-      return Object.assign({}, o, { id: novoId(), nome: `${o.nome} (cópia)`, codigo: cods[k], foto: "", criadoEm: t + k });
+      return Object.assign({}, o, { id: novoId(), nome: `${o.nome} (cópia)`, codigo: cods[k], fotos: [], foto: undefined, criadoEm: t + k });
     });
     await confirmarMudancas(copias, ids.length > 1 ? `duplicar ${ids.length} linhas` : "duplicar linha");
     grade.irPara(copias[0].id, "nome");
@@ -1644,9 +1654,7 @@
       <div class="gav-topo"><div><h2>${esc(p.nome)}</h2><p>Criado ${esc(dataHora(p.criadoEm))} · alterado ${esc(quando(p.atualizadoEm))}</p></div>
         <button class="btn-ico" data-g="fechar" title="Fechar (Esc)">${ico("x")}</button></div>
       <div class="gav-corpo">
-        ${p.foto ? `<div class="g-foto" id="g-foto"><span class="carregando">A carregar foto…</span></div>
-          <div class="g-foto-acoes"><button class="btn pequeno" data-g="foto">${ico("foto")}<span>Trocar foto</span></button><button class="btn fantasma pequeno" data-g="sem-foto">${ico("lixo")}<span>Remover</span></button></div>`
-          : `<button class="g-foto-vazia" data-g="foto">${ico("foto")}<span>Adicionar foto</span></button>`}
+        ${Fotos.html(p)}
         <div class="preco-destaque"><small>Preço de venda</small><div class="valor" id="g-venda">${esc(C.formatarEuro(c.venda))}</div><div id="g-comp">${htmlComposicao(c)}</div></div>
         <h3 class="titulo-sec">Identificação</h3>
         <div class="form">
@@ -1683,11 +1691,7 @@
       });
     });
     $("[data-g=fechar]", g).onclick = fecharGaveta;
-    $("[data-g=foto]", g).onclick = () => Fotos.escolher(p.id);
-    if (p.foto) {
-      $("[data-g=sem-foto]", g).onclick = () => Fotos.remover(p.id);
-      Fotos.mostrar(p.foto, $("#g-foto", g));
-    }
+    Fotos.ligar(p, g);
     $("[data-g=duplicar]", g).onclick = () => { grade.irPara(p.id); duplicar().then(() => abrirGaveta(grade.idAtivo())); };
     $("[data-g=excluir]", g).onclick = () => { grade.irPara(p.id); excluirSelecionados(); };
   }
@@ -1696,9 +1700,51 @@
    * FOTOS DOS PRODUTOS — só aparecem na ficha do produto (gaveta).
    * Ficheiro no Drive (pasta SBCadastro/Fotos) + cópia local no IndexedDB.
    * ===================================================================== */
+  const MAX_FOTOS = 6;
+  /** Fotos de um produto (aceita o formato antigo, com uma só foto em `foto`). */
+  const fotosDe = (p) => (Array.isArray(p.fotos) ? p.fotos : (p.foto ? [p.foto] : []));
+  const comFotos = (p, lista) => { const n = Object.assign({}, p, { fotos: lista }); delete n.foto; return n; };
+
   const Fotos = {
     urls: new Map(),   // id → URL do objeto já carregado (memória desta sessão)
     LADO: 1200,        // maior lado da foto guardada (px)
+    sel: { pid: null, i: 0 }, // foto mostrada em grande na ficha
+
+    atual(p) {
+      const l = fotosDe(p);
+      if (this.sel.pid !== p.id) this.sel = { pid: p.id, i: 0 };
+      if (this.sel.i >= l.length) this.sel.i = Math.max(0, l.length - 1);
+      return this.sel.i;
+    },
+
+    html(p) {
+      const l = fotosDe(p);
+      if (!l.length) return `<button class="g-foto-vazia" data-g="foto">${ico("foto")}<span>Adicionar fotos <small>(até ${MAX_FOTOS})</small></span></button>`;
+      const i = this.atual(p);
+      return `<div class="g-foto" id="g-foto"><span class="carregando">A carregar foto…</span>${l.length > 1 ? `<span class="g-foto-n">${i + 1}/${l.length}</span>` : ""}</div>
+        <div class="g-miniaturas">${l.map((id, k) => `<button class="g-mini${k === i ? " ativa" : ""}" data-mini="${k}" title="${k === 0 ? "Foto principal" : "Ver foto " + (k + 1)}"></button>`).join("")}
+          ${l.length < MAX_FOTOS ? `<button class="g-mini g-mini-mais" data-g="foto" title="Adicionar fotos">${ico("mais")}</button>` : ""}</div>
+        <div class="g-foto-acoes">
+          ${i > 0 ? `<button class="btn pequeno" data-g="principal">${ico("check")}<span>Usar como principal</span></button>` : `<span class="g-foto-tag">Foto principal</span>`}
+          <button class="btn fantasma pequeno" data-g="sem-foto">${ico("lixo")}<span>Remover</span></button>
+          <span class="g-foto-cont">${l.length}/${MAX_FOTOS}</span>
+        </div>`;
+    },
+
+    ligar(p, g) {
+      $$("[data-g=foto]", g).forEach((b) => b.onclick = () => this.escolher(p.id));
+      const l = fotosDe(p);
+      if (!l.length) return;
+      const i = this.atual(p);
+      $("[data-g=sem-foto]", g).onclick = () => this.remover(p.id, l[i]);
+      if ($("[data-g=principal]", g)) $("[data-g=principal]", g).onclick = () => this.principal(p.id, l[i]);
+      $$("[data-mini]", g).forEach((b) => {
+        const k = Number(b.dataset.mini);
+        this.miniatura(l[k], b);
+        b.onclick = () => { this.sel = { pid: p.id, i: k }; desenharGaveta(); };
+      });
+      this.mostrar(l[i], $("#g-foto", g));
+    },
 
     async obter(id) {
       if (this.urls.has(id)) return this.urls.get(id);
@@ -1712,17 +1758,24 @@
       return url;
     },
 
+    async miniatura(id, botao) {
+      const url = await this.obter(id);
+      if (url && botao.isConnected) botao.style.backgroundImage = `url("${url.replace(/"/g, "%22")}")`;
+    },
+
     async mostrar(id, caixa) {
       if (!caixa) return;
       const url = await this.obter(id);
-      if (!caixa.isConnected || E.produtos.get(E.gavetaId)?.foto !== id) return;
+      const p = E.produtos.get(E.gavetaId);
+      if (!caixa.isConnected || !p || !fotosDe(p).includes(id)) return;
+      const n = caixa.querySelector(".g-foto-n");
       if (!url) { caixa.innerHTML = `<span class="carregando">Foto indisponível sem internet</span>`; return; }
       const img = new Image();
       img.alt = "Foto do produto";
       img.decoding = "async";
-      img.onload = () => { caixa.innerHTML = ""; caixa.appendChild(img); };
+      img.onload = () => { caixa.innerHTML = ""; caixa.appendChild(img); if (n) caixa.appendChild(n); };
       img.onerror = () => { caixa.innerHTML = `<span class="carregando">Não foi possível abrir a foto</span>`; };
-      img.onclick = () => abrirModal({ titulo: E.produtos.get(E.gavetaId)?.nome || "Foto", icone: "foto", largo: true,
+      img.onclick = () => abrirModal({ titulo: p.nome || "Foto", icone: "foto", largo: true,
         corpoHtml: `<img class="foto-grande" src="${esc(img.src)}" alt="">`, botoes: [{ texto: "Fechar", classe: "fantasma", acao: () => {} }] });
       img.src = url;
     },
@@ -1732,7 +1785,7 @@
       let fonte;
       try { fonte = await createImageBitmap(file, { imageOrientation: "from-image" }); }
       catch (_) {
-        fonte = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Esse ficheiro não é uma imagem válida.")); i.src = URL.createObjectURL(file); });
+        fonte = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error(`“${file.name}” não é uma imagem válida.`)); i.src = URL.createObjectURL(file); });
       }
       const w0 = fonte.width, h0 = fonte.height, k = Math.min(1, this.LADO / Math.max(w0, h0));
       const cv = document.createElement("canvas");
@@ -1746,40 +1799,61 @@
 
     async escolher(pid) {
       if (!Drive.configurado()) return toast("Ligue o Google Drive (Configurações) para guardar fotos nos outros PCs.", "erro");
-      if (!navigator.onLine) return toast("Sem internet: a foto precisa de ir para o Drive.", "erro");
-      // o navegador só deixa abrir a janela de login (ou a de escolher ficheiro) logo a seguir a um clique
+      if (!navigator.onLine) return toast("Sem internet: as fotos precisam de ir para o Drive.", "erro");
+      const p0 = E.produtos.get(pid);
+      if (!p0) return;
+      const livres = MAX_FOTOS - fotosDe(p0).length;
+      if (livres <= 0) return toast(`Este produto já tem ${MAX_FOTOS} fotos. Remova uma para adicionar outra.`, "erro");
+      // o navegador só deixa abrir a janela de login (ou a de escolher ficheiros) logo a seguir a um clique
       if (!Drive.temToken()) {
-        try { await Drive.conectar(true); toast("Ligado ao Google. Clique de novo em “Adicionar foto”.", "ok"); }
+        try { await Drive.conectar(true); toast("Ligado ao Google. Clique de novo em “Adicionar fotos”.", "ok"); }
         catch (err) { toast(err.message, "erro"); }
         return;
       }
-      const file = await escolherArquivo("image/*");
-      if (!file) return;
-      toast("A preparar a foto…");
-      try {
-        const blob = await this.reduzir(file);
-        const p0 = E.produtos.get(pid);
-        if (!p0) return;
-        const id = await Drive.enviarFoto(blob, (p0.codigo ? p0.codigo + " " : "") + p0.nome);
-        await DB.gravarFoto(id, blob).catch(() => {});
-        this.urls.set(id, URL.createObjectURL(blob));
-        const atual = E.produtos.get(pid), antiga = atual.foto;
-        await confirmarMudancas([Object.assign({}, atual, { foto: id })], "foto do produto", { refiltrar: false, semHistorico: true });
-        if (antiga) this.esquecer(antiga);
-        toast("Foto guardada", "ok");
-      } catch (err) {
-        console.warn("foto", err);
-        toast(err.message || String(err), "erro");
+      let files = await escolherArquivos("image/*");
+      if (!files.length) return;
+      if (files.length > livres) {
+        toast(`Só cabem mais ${livres} foto(s) neste produto (máximo ${MAX_FOTOS}). As restantes foram ignoradas.`, "erro");
+        files = files.slice(0, livres);
       }
+      let feitas = 0;
+      for (const [k, file] of files.entries()) {
+        toast(files.length > 1 ? `A enviar foto ${k + 1} de ${files.length}…` : "A preparar a foto…");
+        try {
+          const blob = await this.reduzir(file);
+          const base = E.produtos.get(pid);
+          if (!base) return;
+          const id = await Drive.enviarFoto(blob, (base.codigo ? base.codigo + " " : "") + base.nome + " " + (fotosDe(base).length + 1));
+          await DB.gravarFoto(id, blob).catch(() => {});
+          this.urls.set(id, URL.createObjectURL(blob));
+          const atual = E.produtos.get(pid);
+          const lista = fotosDe(atual).concat(id).slice(0, MAX_FOTOS);
+          this.sel = { pid, i: lista.length - 1 };
+          await confirmarMudancas([comFotos(atual, lista)], "foto do produto", { refiltrar: false, semHistorico: true });
+          feitas++;
+        } catch (err) {
+          console.warn("foto", err);
+          toast(err.message || String(err), "erro");
+        }
+      }
+      if (feitas) toast(feitas > 1 ? `${feitas} fotos guardadas` : "Foto guardada", "ok");
     },
 
-    async remover(pid) {
+    async principal(pid, id) {
       const p = E.produtos.get(pid);
-      if (!p || !p.foto) return;
-      if (!(await confirmar({ titulo: "Remover foto", texto: `Remover a foto de <b>${esc(p.nome)}</b>?`, botao: "Remover", perigo: true }))) return;
-      const antiga = p.foto;
-      await confirmarMudancas([Object.assign({}, p, { foto: "" })], "remover foto", { refiltrar: false, semHistorico: true });
-      this.esquecer(antiga);
+      if (!p) return;
+      const lista = [id].concat(fotosDe(p).filter((x) => x !== id));
+      this.sel = { pid, i: 0 };
+      await confirmarMudancas([comFotos(p, lista)], "foto principal", { refiltrar: false, semHistorico: true });
+    },
+
+    async remover(pid, id) {
+      const p = E.produtos.get(pid);
+      if (!p || !fotosDe(p).includes(id)) return;
+      if (!(await confirmar({ titulo: "Remover foto", texto: `Remover esta foto de <b>${esc(p.nome)}</b>?`, botao: "Remover", perigo: true }))) return;
+      const atual = E.produtos.get(pid);
+      await confirmarMudancas([comFotos(atual, fotosDe(atual).filter((x) => x !== id))], "remover foto", { refiltrar: false, semHistorico: true });
+      this.esquecer(id);
     },
 
     /** Apaga a cópia local e, se der, o ficheiro no Drive. */

@@ -280,10 +280,20 @@ textarea.campo { height: auto; padding: 8px 10px; resize: vertical; min-height: 
 .g-foto { flex: none; position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--vidro-borda); background: var(--campo); aspect-ratio: 4 / 3; display: grid; place-items: center; }
 .g-foto img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
 .g-foto .carregando { color: var(--texto-3); font-size: 12.5px; }
-.g-foto-acoes { flex: none; display: flex; gap: 8px; margin-top: 8px; }
+.g-foto-acoes { flex: none; display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+.g-foto-n { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border-radius: 99px; font-size: 11.5px; background: rgba(0, 0, 0, .6); color: #fff; }
+.g-foto-tag { font-size: 12px; color: var(--ouro); padding: 0 6px; }
+.g-foto-cont { margin-left: auto; font-size: 12px; color: var(--texto-3); }
+.g-miniaturas { flex: none; display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+.g-mini { flex: none; width: 52px; height: 52px; border-radius: 9px; border: 2px solid transparent; background: var(--campo) center / cover no-repeat; cursor: pointer; padding: 0; }
+.g-mini.ativa { border-color: var(--ouro); }
+.g-mini:hover { border-color: var(--ouro-borda); }
+.g-mini-mais { display: grid; place-items: center; color: var(--texto-2); border: 1px dashed var(--ouro-borda); }
+.g-mini-mais:hover { color: var(--ouro); }
 .g-foto-vazia { flex: none; width: 100%; padding: 14px; border: 1px dashed var(--ouro-borda); border-radius: 14px; background: none; color: var(--texto-2); display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer; font: inherit; }
 .g-foto-vazia:hover { color: var(--ouro); border-color: var(--ouro); }
-.g-foto-vazia svg, .g-foto-acoes svg { width: 18px; height: 18px; }
+.g-foto-vazia svg, .g-foto-acoes svg, .g-mini-mais svg { width: 18px; height: 18px; }
+.g-foto-vazia small { color: var(--texto-3); }
 .foto-grande { display: block; max-width: 100%; max-height: 75vh; margin: 0 auto; border-radius: 10px; }
 .btn-abrir { width: 24px; height: 24px; display: grid; place-items: center; border: 0; background: none; color: var(--texto-3); border-radius: 6px; cursor: pointer; opacity: 0; }
 .btn-abrir svg { width: 14px; height: 14px; }

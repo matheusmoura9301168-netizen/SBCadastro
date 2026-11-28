@@ -18,7 +18,7 @@ que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
 - **Funciona no telemóvel.** Até 720 px de largura, o menu passa para o rodapé, os produtos aparecem em cartões (toque para abrir a ficha) e os filtros ficam no botão do funil. No tablet e no PC fica a tabela estilo Excel.
 - **Revendedores e maletas.** Cadastro de revendedores (contactos, documento, comissão) e a maleta de cada um.
 - **Códigos internos.** Produto novo ou duplicado recebe o próximo código livre (definido em Configurações). Códigos repetidos ficam a vermelho, com aviso, e o filtro **Cód. interno repetido** mostra todos.
-- **Fotos.** Na ficha do produto: **Adicionar foto** (no telemóvel abre a câmara). A foto é reduzida, vai para `SBCadastro/Fotos` no Drive e só aparece na ficha, para a tabela continuar leve.
+- **Fotos (até 6 por produto).** Na ficha do produto: **Adicionar fotos** (várias de uma vez; no telemóvel abre a câmara), miniaturas para trocar a foto grande e **Usar como principal**. Cada foto é reduzida, vai para `SBCadastro/Fotos` no Drive e só aparece na ficha, para a tabela continuar leve.
 - **Relatório de vendas.** No Painel: vendido, peças, comissões e o que fica para a loja por período; vendas por revendedor, mais vendidos, peças paradas nas maletas e exportação em CSV.
 - **Login do Google renovado sozinho.** Quando a sessão está a acabar, o clique seguinte no app renova-a (a janela da Google abre e fecha sozinha).
 

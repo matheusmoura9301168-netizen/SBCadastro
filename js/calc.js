@@ -181,7 +181,7 @@
       iva_alfandega: parseNumero(p.iva_alfandega, d.iva_alfandega),
       quantidade: parseInteiro(p.quantidade, 0),
       observacao: String(p.observacao ?? "").trim(),
-      foto: String(p.foto ?? "").trim(),
+      fotos: (Array.isArray(p.fotos) ? p.fotos : (p.foto ? [p.foto] : [])).map((x) => String(x).trim()).filter(Boolean).slice(0, 6),
       criadoEm: Number(p.criadoEm) || Date.now(),
       atualizadoEm: Number(p.atualizadoEm) || Date.now(),
       excluido: !!p.excluido,
