@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.11.0";
+  const VERSAO = "2.12.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -505,7 +505,41 @@
   /* ========================================================================
    * FILTROS, ORDENAÇÃO, TOTAIS
    * ===================================================================== */
-  const F = { busca: "", cat: "", preco: "", lucro: "", estoque: "" };
+  const F = { busca: "", col: "", cat: "", preco: "", lucro: "", estoque: "" };
+
+  // pesquisa numa coluna específica: texto mostrado na célula, ou comparação (>20, <10, 10-20, =5) nas colunas de números
+  const COL_NUM = (col) => col.calc || ["int", "real", "euro", "pct"].includes(col.tipo);
+  function numeroDaColuna(p, col) {
+    if (col.calc || col.chave === "preco_venda") return valorCalc(p, col.chave);
+    const v = Number(p[col.chave]) || 0;
+    return col.tipo === "pct" ? v * 100 : v;
+  }
+  function filtroDeColuna(chave, texto) {
+    const col = COLUNAS.find((c) => c.chave === chave);
+    const t = String(texto || "").trim();
+    if (!col || !t) return null;
+    if (COL_NUM(col)) {
+      const n = (x) => C.parseNumero(String(x).replace(/[€%]|R\$/g, ""), NaN);
+      let m = t.match(/^(>=|<=|>|<|=)\s*(.+)$/);
+      if (m && Number.isFinite(n(m[2]))) {
+        const a = n(m[2]), op = m[1], e = 0.0005;
+        return (p) => { const v = numeroDaColuna(p, col);
+          return op === ">" ? v > a + e : op === "<" ? v < a - e : op === ">=" ? v >= a - e : op === "<=" ? v <= a + e : Math.abs(v - a) <= 0.005; };
+      }
+      if ((col.tipo === "int" || col.chave === "maletas") && /^\d+$/.test(t)) { const a = Number(t); return (p) => numeroDaColuna(p, col) === a; }
+      m = t.match(/^([\d.,]+)\s*(?:-|a|até)\s*([\d.,]+)$/i);
+      if (m && Number.isFinite(n(m[1])) && Number.isFinite(n(m[2]))) {
+        const a = Math.min(n(m[1]), n(m[2])), b = Math.max(n(m[1]), n(m[2]));
+        return (p) => { const v = numeroDaColuna(p, col); return v >= a - 0.0005 && v <= b + 0.0005; };
+      }
+    }
+    const termos = semAcento(t).split(/\s+/).filter(Boolean);
+    return (p) => {
+      const f = formatarCelula(p, col, 0);
+      const alvo = semAcento(f.texto === "—" ? "" : String(f.texto ?? ""));
+      return termos.every((x) => alvo.includes(x));
+    };
+  }
 
   function faixa(txt) {
     if (!txt) return null;
@@ -514,7 +548,8 @@
   }
 
   function aplicarFiltros() {
-    const termos = semAcento(F.busca).split(/\s+/).filter(Boolean);
+    const fcol = F.col ? filtroDeColuna(F.col, F.busca) : null;
+    const termos = fcol ? [] : semAcento(F.busca).split(/\s+/).filter(Boolean);
     const fp = faixa(F.preco), fl = faixa(F.lucro);
     const lista = [];
     for (const p of E.produtos.values()) {
@@ -526,6 +561,7 @@
       if (F.estoque === "sem" && p.quantidade > 0) continue;
       if (F.estoque === "dup" && !(p.codigo && codigoRepetido(p))) continue;
       if (F.estoque === "semlucro" && !semLucro(p)) continue;
+      if (fcol && !fcol(p)) continue;
       if (termos.length) {
         const s = E.busca.get(p.id);
         if (!termos.every((t) => s.includes(t))) continue;
@@ -612,9 +648,17 @@
   }
 
   function limparFiltros() {
-    Object.assign(F, { busca: "", cat: "", preco: "", lucro: "", estoque: "" });
-    $("#busca").value = ""; $("#f-cat").value = ""; $("#f-preco").value = ""; $("#f-lucro").value = ""; $("#f-estoque").value = "";
+    Object.assign(F, { busca: "", col: "", cat: "", preco: "", lucro: "", estoque: "" });
+    $("#busca").value = ""; $("#busca-col").value = ""; ajustarBuscaCol(); $("#f-cat").value = ""; $("#f-preco").value = ""; $("#f-lucro").value = ""; $("#f-estoque").value = "";
     aplicarFiltros();
+  }
+  const BUSCA_PH = "Pesquisar nome, código, observação…";
+  function ajustarBuscaCol() {
+    const col = F.col && COLUNAS.find((c) => c.chave === F.col);
+    const inp = $("#busca"), sel = $("#busca-col");
+    sel.classList.toggle("filtrado", !!col);
+    inp.placeholder = !col ? dicaTecla(BUSCA_PH + "  (Ctrl+F)")
+      : COL_NUM(col) ? `Em ${col.titulo}: 12  ·  >20  ·  <10  ·  10-20` : `Pesquisar em ${col.titulo}…`;
   }
   const filtrosAtivos = () => !!(F.busca || F.cat || F.preco || F.lucro || F.estoque);
 
@@ -1145,7 +1189,8 @@
         <table><thead><tr><th>Código</th><th>Produto</th><th class="n">Estoque</th><th class="n">Preço</th><th class="n">Total</th></tr></thead>
         <tbody>${linhas}</tbody><tfoot><tr><td></td><td>Subtotal</td><td class="n">${pc}</td><td></td><td class="n">${esc(C.formatarEuro(val))}</td></tr></tfoot></table>`;
     }
-    const filtros = [F.busca && `pesquisa “${F.busca}”`, F.cat && `categoria ${F.cat}`, F.preco && "faixa de preço", F.lucro && "faixa de lucro",
+    const colBusca = F.col && COLUNAS.find((c) => c.chave === F.col);
+    const filtros = [F.busca && `pesquisa “${F.busca}”${colBusca ? ` em ${colBusca.titulo}` : ""}`, F.cat && `categoria ${F.cat}`, F.preco && "faixa de preço", F.lucro && "faixa de lucro",
       F.estoque && (F.estoque === "com" ? "em estoque" : "esgotados")].filter(Boolean).join(", ");
     const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório de inventário — SB Joias</title><style>
       body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
@@ -2709,6 +2754,9 @@
     $$("#vazio [data-acao]").forEach((b) => b.onclick = () => (b.dataset.acao === "novo" ? novo() : importarCSV()));
 
     const buscar = debounce(() => { F.busca = $("#busca").value; aplicarFiltros(); }, 120);
+    $("#busca-col").innerHTML = `<option value="">Todas as colunas</option>` +
+      COLUNAS.filter((c) => c.chave !== "_n").map((c) => `<option value="${esc(c.chave)}">${esc(c.titulo)}</option>`).join("");
+    $("#busca-col").addEventListener("change", (e) => { F.col = e.target.value; ajustarBuscaCol(); aplicarFiltros(); $("#busca").focus(); });
     $("#busca").addEventListener("input", buscar);
     $("#busca").addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); grade.focar(); }

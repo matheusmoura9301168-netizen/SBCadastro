@@ -42,6 +42,7 @@
       html: `
         <ul>
           <li>A <b>pesquisa</b> procura no nome, códigos, categoria e observações, sem ligar a acentos. Várias palavras = o produto tem de ter todas. Atalho: ${k("Ctrl")} + ${k("F")}.</li>
+          <li>Para pesquisar <b>só numa coluna</b>, escolha a coluna no seletor ao lado da pesquisa (ex.: <b>Código RED</b>). Nas colunas de números dá para usar <b>&gt;20</b>, <b>&lt;10</b> ou <b>10-20</b> (ex.: Estoque geral &gt;0, Preço venda 20-40).</li>
           <li><b>Filtros:</b> categoria, faixa de preço, faixa de lucro e estoque (<i>Em estoque</i>, <i>Esgotados</i>, <i>Cód. interno repetido</i>). No celular ficam no botão do funil.</li>
           <li>O <b>x</b> ao lado dos filtros limpa tudo.</li>
           <li>O rodapé mostra os totais <b>só do que está filtrado</b>: linhas, estoque, peças em maletas, valor do estoque…</li>
