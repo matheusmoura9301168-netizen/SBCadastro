@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.10.0";
+  const VERSAO = "2.11.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -60,8 +60,14 @@
     relParadas: 30,          // dias para uma peça contar como parada na maleta
   };
 
+  // tabela de referência de materiais (número → material); editável nas Configurações
+  const MATERIAIS_PADRAO = [
+    { n: 1, nome: "Ouro" }, { n: 3, nome: "Ródio" }, { n: 4, nome: "Aço" }, { n: 5, nome: "Ródio negro" }, { n: 6, nome: "Prata" },
+  ];
+  const listaMateriais = () => (Array.isArray(E.config.materiais) ? E.config.materiais : MATERIAIS_PADRAO).slice().sort((a, b) => a.n - b.n);
+
   function configPadrao() {
-    return Object.assign({}, C.PADROES, { categorias: C.CATEGORIAS_PADRAO.slice(), proximoCodigo: 0, atualizadoEm: 0, dispositivo: "" });
+    return Object.assign({}, C.PADROES, { categorias: C.CATEGORIAS_PADRAO.slice(), materiais: MATERIAIS_PADRAO.map((m) => Object.assign({}, m)), proximoCodigo: 0, atualizadoEm: 0, dispositivo: "" });
   }
 
   function salvarPrefs() { localStorage.setItem("sbcadastro.prefs", JSON.stringify(E.prefs)); }
@@ -2241,6 +2247,19 @@
           <div class="linha-acoes"><input class="campo" id="c-nova-cat" placeholder="Nova categoria" style="flex:1"><button class="btn pequeno" id="c-add-cat">${ico("mais")}<span>Adicionar</span></button></div>
         </div>
 
+        <div class="cartao vidro">
+          <h3>Materiais (referência)</h3>
+          <p class="ajuda">Tabela de referência: número → material. Partilhada entre os PCs.</p>
+          <div class="tabela-box"><table class="tabela materiais" id="c-mat">
+            <thead><tr><th class="c">Número</th><th>Material</th><th></th></tr></thead>
+            <tbody>${listaMateriais().map((m, i) => `<tr data-i="${i}">
+              <td class="c"><input class="campo mat-n" data-mat="n" value="${esc(m.n)}" inputmode="numeric" aria-label="Número"></td>
+              <td><input class="campo" data-mat="nome" value="${esc(m.nome)}" aria-label="Material"></td>
+              <td class="c"><button class="btn-ico" data-rm-mat="${i}" title="Remover">${ico("x")}</button></td></tr>`).join("")}</tbody>
+          </table></div>
+          <div class="linha-acoes"><input class="campo mat-n" id="c-mat-n" placeholder="Nº" inputmode="numeric"><input class="campo" id="c-mat-nome" placeholder="Novo material" style="flex:1"><button class="btn pequeno" id="c-add-mat">${ico("mais")}<span>Adicionar</span></button></div>
+        </div>
+
         <div class="cartao vidro" id="c-drive">
           <h3>Google Drive</h3>
           <p class="ajuda">Os dados ficam sempre gravados neste PC. Com o Drive ligado, são enviados e recebidos dos outros PCs automaticamente.</p>
@@ -2317,6 +2336,39 @@
       montarFiltroCategorias(); desenharConfig();
     };
     $("#c-add-cat", v).onclick = addCat;
+    // materiais
+    const gravarMateriais = async (lista) => { await salvarConfig({ materiais: lista.slice().sort((a, b) => a.n - b.n) }); desenharConfig(); };
+    const numMat = (x) => { const n = Math.trunc(Number(String(x).trim())); return Number.isFinite(n) && n >= 0 && String(x).trim() !== "" ? n : NaN; };
+    $$("#c-mat [data-mat]", v).forEach((inp) => inp.addEventListener("change", async () => {
+      const lista = listaMateriais(), i = Number(inp.closest("tr").dataset.i), m = Object.assign({}, lista[i]);
+      if (inp.dataset.mat === "n") {
+        const n = numMat(inp.value);
+        if (Number.isNaN(n)) { toast("Número inválido.", "erro"); inp.value = m.n; return; }
+        if (lista.some((x, j) => j !== i && x.n === n)) { toast(`O número ${n} já está na tabela.`, "erro"); inp.value = m.n; return; }
+        m.n = n;
+      } else {
+        const nome = inp.value.trim();
+        if (!nome) { toast("Escreva o nome do material.", "erro"); inp.value = m.nome; return; }
+        m.nome = nome;
+      }
+      lista[i] = m; await gravarMateriais(lista); toast("Material guardado", "ok");
+    }));
+    $$("[data-rm-mat]", v).forEach((b) => b.onclick = async () => {
+      const lista = listaMateriais(), m = lista[Number(b.dataset.rmMat)];
+      if (!(await confirmar({ titulo: "Remover material", texto: `Remover <b>${esc(m.n)} - ${esc(m.nome)}</b> da tabela?`, botao: "Remover" }))) return;
+      await gravarMateriais(lista.filter((x) => x !== m));
+    });
+    const addMat = async () => {
+      const n = numMat($("#c-mat-n", v).value), nome = $("#c-mat-nome", v).value.trim();
+      if (Number.isNaN(n)) return toast("Escreva o número do material.", "erro");
+      if (!nome) return toast("Escreva o nome do material.", "erro");
+      const lista = listaMateriais();
+      if (lista.some((x) => x.n === n)) return toast(`O número ${n} já está na tabela.`, "erro");
+      await gravarMateriais([...lista, { n, nome }]);
+    };
+    $("#c-add-mat", v).onclick = addMat;
+    $("#c-mat-nome", v).onkeydown = (e) => { if (e.key === "Enter") addMat(); };
+    $("#c-mat-n", v).onkeydown = (e) => { if (e.key === "Enter") $("#c-mat-nome", v).focus(); };
     $("#c-nova-cat", v).onkeydown = (e) => { if (e.key === "Enter") addCat(); };
     $("#c-client", v).onchange = (e) => { E.prefs.clientId = e.target.value.trim(); salvarPrefs(); Drive.configurar(E.prefs.clientId); Sync.atualizarPill(); };
     $("#c-nome-pc", v).onchange = (e) => { E.prefs.nomeDispositivo = e.target.value.trim(); salvarPrefs(); };

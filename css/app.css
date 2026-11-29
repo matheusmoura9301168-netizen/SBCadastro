@@ -497,6 +497,11 @@ select.g-editor { height: auto; }
 .tabela .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tabela .c { text-align: center; font-variant-numeric: tabular-nums; }
 .tabela .cod { color: var(--texto-3); white-space: nowrap; }
+.tabela.materiais td { padding: 4px 6px; }
+.tabela.materiais th:first-child, .tabela.materiais td:first-child { width: 84px; }
+.tabela.materiais th:last-child, .tabela.materiais td:last-child { width: 40px; }
+.tabela.materiais .campo { width: 100%; height: 34px; }
+.campo.mat-n { width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
 .tabela .acoes { text-align: right; white-space: nowrap; }
 .tabela .acoes .btn { height: 28px; padding: 0 9px; font-size: 12px; gap: 5px; }
 .tabela .acoes .btn svg { width: 14px; height: 14px; }
