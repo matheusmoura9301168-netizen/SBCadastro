@@ -3,8 +3,8 @@
  * ========================================================================== */
 (function () {
   "use strict";
-  const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta;
-  const VERSAO = "2.12.0";
+  const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
+  const VERSAO = "2.13.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -58,6 +58,7 @@
     malBusca: { rev: null, txt: "" }, // filtro dos itens da maleta aberta
     relPeriodo: "mes",       // período do relatório de vendas no Painel
     relParadas: 30,          // dias para uma peça contar como parada na maleta
+    pedidos: new Map(),      // revendedorId → { doc, mod }: pedidos enviados pelo app da revenda
   };
 
   // tabela de referência de materiais (número → material); editável nas Configurações
@@ -1304,7 +1305,7 @@
       const sub = [r.cidade, r.telefone].filter(Boolean).join(" · ") || "sem contactos";
       return `<button class="rev-item${r.id === E.revSel ? " ativo" : ""}" data-rev="${esc(r.id)}">
         <span class="avatar">${esc(iniciais(r.nome))}</span>
-        <span class="rev-info"><b>${esc(r.nome)}</b><small>${esc(sub)}</small></span>
+        <span class="rev-info"><b>${esc(r.nome)}${pendentesDe(r).length ? ` <i class="selo" title="Pedidos do app da revenda por aprovar">${pendentesDe(r).length}</i>` : ""}</b><small>${esc(sub)}</small></span>
         <span class="rev-num"><b>${fmtInt.format(t.pecas)}</b><small>pçs</small></span></button>`;
     }).join("") : todos.length
       ? `<p class="nada rev-nada">Nenhum revendedor encontrado.</p>`
@@ -1352,7 +1353,7 @@
           ${kpi("A receber", eur(a.aReceber), `revendedor fica com ${eur(a.comissao)}`)}
         </div>
       </div>
-
+      ${htmlRevenda(r)}
       <div class="cartao vidro">
         <div class="cartao-topo"><h3>Maleta <small>${fmtInt.format(itens.length)} produto(s) · ${fmtInt.format(t.pecas)} pçs</small></h3>
           <div class="linha-acoes">
@@ -1404,7 +1405,7 @@
         <div class="cartao vidro"><h3>Histórico <small>últimos movimentos</small></h3>
           <div class="historico">${hist.length ? hist.map((m) => `<div>
             <span class="tipo t-${esc(m.tipo)}">${esc(M.TIPOS[m.tipo] || m.tipo)}</span>
-            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}`}</span>
+            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}`}</span>
             <b>${m.tipo === "venda" || m.tipo === "acerto" ? eur(m.total) : ""}</b>
             ${M.podeDesfazer(m, todosMovs, r) ? `<button class="btn fantasma pequeno h-desfazer" data-desfazer-venda="${esc(m.id)}" title="Desfazer esta venda: as peças voltam para a maleta">${ico("desfazer")}<span>Desfazer</span></button>` : "<i></i>"}
             <small>${esc(dataHora(m.em))}</small></div>`).join("") : `<p class="nada">Sem movimentos ainda.</p>`}</div>
@@ -1426,6 +1427,7 @@
     $$("[data-devolver]", box).forEach((b) => b.onclick = () => abrirMovItem("devolucao", r.id, b.dataset.devolver));
     $$("[data-desfazer-venda]", box).forEach((b) => b.onclick = () => desfazerVendas(r.id, [b.dataset.desfazerVenda]));
     ligarConferencia(box);
+    ligarRevenda(box, r);
   }
 
   /* ---------- conferência da maleta: marcar o que foi vendido ---------- */
@@ -1577,6 +1579,7 @@
           <label class="f largo"><span>Nome *</span><input class="campo" id="rv-nome" value="${v("nome")}" autocomplete="off"></label>
           <label class="f"><span>Telefone / WhatsApp</span><input class="campo" id="rv-telefone" value="${v("telefone")}" inputmode="tel" autocomplete="off"></label>
           <label class="f"><span>E-mail</span><input class="campo" id="rv-email" value="${v("email")}" type="email" autocomplete="off"></label>
+          <label class="f largo"><span>Gmail para o app da revenda</span><input class="campo" id="rv-gmail" value="${v("gmail")}" type="email" autocomplete="off" placeholder="ex.: nome@gmail.com — vazio = sem acesso ao app"></label>
           <label class="f"><span>Cidade / zona</span><input class="campo" id="rv-cidade" value="${v("cidade")}" autocomplete="off"></label>
           <label class="f"><span>Documento (NIF / CPF)</span><input class="campo" id="rv-documento" value="${v("documento")}" autocomplete="off"></label>
           <label class="f"><span>Parte do revendedor (% do lucro)</span><span class="sufixo"><input class="campo" id="rv-comissao" inputmode="decimal" value="${esc(numEdicao((r ? r.comissao || 0 : 0) * 100))}" placeholder="ex.: 30"><em>%</em></span></label>
@@ -1593,15 +1596,22 @@
             const com = txtCom ? C.parsePercentagem(txtCom, NaN) : 0;
             if (!Number.isFinite(com) || com < 0 || com > 1) throw new Error("Parte do revendedor inválida (use de 0 a 100%).");
             const campo = (k) => $("#rv-" + k, el).value.trim();
+            const gmail = campo("gmail").toLowerCase();
+            if (gmail && !gmailValido(gmail)) throw new Error("Gmail inválido. Escreva o endereço completo (ex.: nome@gmail.com) ou deixe vazio.");
             const novo = Object.assign({ id: novoId(), maleta: {}, criadoEm: agora() }, r || {}, {
               nome, telefone: campo("telefone"), email: campo("email"), cidade: campo("cidade"),
-              documento: campo("documento"), comissao: C.arred(com, 6), observacao: $("#rv-obs", el).value.trim(),
+              documento: campo("documento"), comissao: C.arred(com, 6), observacao: $("#rv-obs", el).value.trim(), gmail,
             });
+            const gmailMudou = gmail !== String((r && r.gmail) || "").toLowerCase();
             await gravarColecao("revendedores", [novo]);
             E.revSel = novo.id;
             if (E.vista !== "revendedores") irPara("revendedores"); else desenharRevendedores();
             abrirDetalheRev(true);
             toast(r ? "Revendedor atualizado" : `${nome} cadastrado(a)`, "ok");
+            if (gmailMudou) {
+              if (gmail) toast(Drive.compartilhado() ? "O app da revenda só é ligado no PC da conta dona dos dados." : `A maleta vai ser compartilhada com ${gmail} na sincronização.`, "ok");
+              if (Drive.temToken()) setTimeout(() => Sync.executar(false), 400);
+            }
           },
         },
       ],
@@ -1769,6 +1779,10 @@
   }
 
   async function registrarAcerto(r) {
+    const pendVendas = pendentesDe(r).filter((it) => it.tipo === "venda");
+    if (pendVendas.length) {
+      return toast(`${r.nome} informou ${pendVendas.length === 1 ? "1 venda" : pendVendas.length + " vendas"} pelo app que ainda não ${pendVendas.length === 1 ? "foi aprovada" : "foram aprovadas"}. Aprove ou recuse antes de fechar o acerto.`, "erro");
+    }
     const a = M.acerto([...E.movimentos.values()], r, gastosDe);
     if (!a.vendas.length) return;
     const eur = (x) => esc(C.formatarEuro(x));
@@ -2102,6 +2116,302 @@
   }
 
   /* ========================================================================
+   * APP DA REVENDA — arquivos por revendedor no Drive + pedidos para aprovar
+   * (formato dos arquivos em js/portal.js)
+   * ===================================================================== */
+  const URL_REVENDA = new URL("revenda/", location.href.replace(/[#?].*$/, "")).href;
+  const gmailValido = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || "").trim());
+  const pedidosDe = (r) => (((E.pedidos.get(r.id) || {}).doc) || {}).itens || [];
+  const pendentesDe = (r) => (r ? P.pendentes(pedidosDe(r), r.decisoes) : []);
+  const totalPendentes = () => revVivos().reduce((s, r) => s + pendentesDe(r).length, 0);
+  /** Só aceita fotos embutidas (data:image/...) — nunca endereços de fora. */
+  const fotoOk = (u) => typeof u === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
+
+  function docMaleta(r) {
+    const movs = [...E.movimentos.values()];
+    const itens = itensMaleta(r).map(({ id, q, p }) => ({ pid: id, p, q, preco: C.arred(precoDe(id), 2), fotos: p ? fotosDe(p) : [] }));
+    const catalogo = vivos().filter((p) => p.quantidade > 0).sort((a, b) => colator.compare(a.nome, b.nome))
+      .map((p) => ({ p, preco: C.arred(precoDe(p.id), 2), fotos: fotosDe(p) }));
+    return P.montarMaleta({ rev: r, pedidosId: (r.portal || {}).pedidosId, itens, acerto: M.acerto(movs, r, gastosDe),
+      acertos: movs.filter((m) => m.revendedorId === r.id && m.tipo === "acerto" && !m.excluido), catalogo, agora: agora() });
+  }
+
+  function atualizarSelos() {
+    const n = totalPendentes();
+    const nav = $('.nav-item[data-vista="revendedores"]');
+    if (!nav) return;
+    let b = $(".selo", nav);
+    if (!n) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement("i"); b.className = "selo"; nav.appendChild(b); }
+    b.textContent = n > 99 ? "99+" : String(n);
+    b.title = `${n} pedido(s) do app da revenda por aprovar`;
+  }
+
+  const Portal = {
+    meta: { publicados: {}, ultima: 0, erro: "" },
+    emCurso: null,
+
+    async iniciar() {
+      this.meta = Object.assign(this.meta, await DB.lerMeta("portal", {}));
+      if (!this.meta.publicados) this.meta.publicados = {};
+      const ped = await DB.lerMeta("pedidosRevenda", {});
+      for (const [id, v] of Object.entries(ped || {})) if (v && v.doc) E.pedidos.set(id, v);
+      atualizarSelos();
+    },
+
+    /** Há algum revendedor com Gmail (ou com acesso a tirar)? */
+    precisa() { return [...E.revendedores.values()].some((r) => (!r.excluido && gmailValido(r.gmail)) || (r.portal && r.portal.perms)); },
+
+    sincronizar() {
+      if (Drive.compartilhado() || !this.precisa()) return Promise.resolve();
+      if (this.emCurso) return this.emCurso;
+      this.emCurso = this._sinc().finally(() => { this.emCurso = null; });
+      return this.emCurso;
+    },
+
+    async _sinc() {
+      const pasta = await Drive.garantirSubpasta("Revendedores");
+      const lista = await Drive.listarPasta(pasta);
+      const porId = new Map(lista.map((f) => [f.id, f]));
+      const achar = (revId, tipo) => lista.find((f) => f.appProperties && f.appProperties.revId === revId && f.appProperties.tipo === tipo);
+      const mudados = [], quem = [];
+      let novos = 0;
+      const erros = {};
+      for (const r0 of [...E.revendedores.values()]) {
+        const pt = Object.assign({}, r0.portal || {});
+        let mudou = false;
+        const ativo = !r0.excluido && gmailValido(r0.gmail);
+        const gmail = ativo ? r0.gmail.trim().toLowerCase() : "";
+        // cada revendedor à parte: um Gmail errado não impede os outros de atualizar
+        try {
+          // tirar o acesso: revendedor excluído, sem Gmail ou com Gmail trocado
+          if (pt.perms && (!ativo || pt.gmail !== gmail)) {
+            for (const [fid, permId] of Object.entries(pt.perms)) await Drive.removerPermissao(fid, permId);
+            delete pt.perms; delete pt.gmail; mudou = true;
+          }
+          if (!ativo) continue;
+          // os arquivos levam o id do revendedor: dois PCs nunca criam cópias
+          if (!pt.maletaId || !porId.has(pt.maletaId)) {
+            const f = achar(r0.id, "maleta");
+            pt.maletaId = f ? f.id : (await Drive.criarJson(P.nomeArquivo("maleta", r0.nome), pasta, "{}", { revId: r0.id, tipo: "maleta" })).id;
+            delete this.meta.publicados[r0.id]; mudou = true;
+          }
+          if (!pt.pedidosId || !porId.has(pt.pedidosId)) {
+            const f = achar(r0.id, "pedidos");
+            pt.pedidosId = f ? f.id : (await Drive.criarJson(P.nomeArquivo("pedidos", r0.nome), pasta, JSON.stringify(P.pedidosVazio(r0)), { revId: r0.id, tipo: "pedidos" })).id;
+            mudou = true;
+          }
+          if (!pt.perms) {
+            const msg = `Olá, ${r0.nome}! A SB Joias compartilhou a sua maleta com você.\n\nAbra o app da revenda: ${URL_REVENDA}\nEntre com esta conta Google e toque em "Abrir minha maleta".`;
+            const perms = {};
+            perms[pt.maletaId] = await Drive.compartilhar(pt.maletaId, gmail, "reader", msg);
+            perms[pt.pedidosId] = await Drive.compartilhar(pt.pedidosId, gmail, "writer", "");
+            Object.assign(pt, { perms, gmail, compartilhadoEm: agora() });
+            mudou = true;
+          }
+          const r = Object.assign({}, r0, { portal: pt });
+          // publicar a maleta (só se mudou alguma coisa)
+          const doc = docMaleta(r);
+          const ass = P.assinatura(doc);
+          if (this.meta.publicados[r.id] !== ass) {
+            await Drive.atualizarJson(pt.maletaId, JSON.stringify(doc));
+            this.meta.publicados[r.id] = ass;
+          }
+          // ler os pedidos (só se o arquivo mudou)
+          const fp = porId.get(pt.pedidosId), local = E.pedidos.get(r.id);
+          if (fp && (!local || local.mod !== fp.modifiedTime)) {
+            const d = P.lerDoc(await Drive.lerTexto(pt.pedidosId), P.APP_PEDIDOS);
+            const antes = new Set(P.pendentes(local ? local.doc.itens : [], r.decisoes).map((it) => it.id));
+            const chegaram = P.pendentes(d.itens, r.decisoes).filter((it) => !antes.has(it.id));
+            E.pedidos.set(r.id, { doc: d, mod: fp.modifiedTime });
+            if (chegaram.length) { novos += chegaram.length; quem.push(r.nome); }
+          }
+        } catch (err) {
+          if (err.precisaLogin) throw err;
+          console.warn("app da revenda", r0.nome, err);
+          erros[r0.id] = /not.*google account|invalid sharing|valid email/i.test(err.message || "")
+            ? `Não foi possível compartilhar com ${gmail}: confirme se é uma conta Google (Gmail).` : (err.message || String(err));
+        } finally {
+          if (mudou) mudados.push(Object.assign({}, r0, { portal: pt }));
+        }
+      }
+      this.meta.erros = erros;
+      if (mudados.length) await gravarColecao("revendedores", mudados);
+      this.meta.ultima = agora();
+      await DB.gravarMeta("portal", this.meta);
+      await DB.gravarMeta("pedidosRevenda", Object.fromEntries(E.pedidos));
+      atualizarSelos();
+      if (novos) {
+        const r = revVivos().find((x) => x.nome === quem[0]);
+        toast(`${quem.join(", ")}: ${novos === 1 ? "1 pedido novo" : novos + " pedidos novos"} pelo app da revenda`, "ok",
+          r ? { texto: "Ver", fn: () => { E.revSel = r.id; irPara("revendedores"); desenharRevendedores(); abrirDetalheRev(true); } } : undefined);
+      }
+      if ((novos || mudados.length) && E.vista === "revendedores") desenharRevendedores();
+    },
+  };
+
+  function descricaoPedido(it) {
+    const eur = (x) => C.formatarEuro(x || 0);
+    if (it.tipo === "venda") {
+      const preco = E.calc.has(it.pid) ? precoDe(it.pid) : Number(it.preco) || 0;
+      return `${fmtInt.format(it.qtd)}× ${it.nome || "Produto"}${it.codigo ? ` (${it.codigo})` : ""} · ${eur(preco * (Number(it.qtd) || 0))}`;
+    }
+    if (it.tipo === "foto") return `${(it.fotos || []).length || it.fotosRemovidas || 0} foto(s) para ${it.nome || "o produto"}${it.codigo ? ` (${it.codigo})` : ""}`;
+    const itens = it.itens || [];
+    return itens.length ? itens.map((x) => `${x.qtd}× ${x.nome}`).join(", ") : "Pedido de reposição";
+  }
+
+  function htmlRevenda(r) {
+    const pend = pendentesDe(r);
+    if (!gmailValido(r.gmail) && !pend.length) return "";
+    const pt = r.portal || {};
+    const estado = Drive.compartilhado() ? "Este PC usa os dados de outra conta: o app da revenda é gerido no PC da conta dona dos dados."
+      : !Drive.temToken() ? "Entre no Google Drive para compartilhar a maleta."
+      : !pt.perms ? "A preparar: a maleta é compartilhada na próxima sincronização."
+      : `Compartilhado com ${pt.gmail}${Portal.meta.publicados[r.id] ? ` · atualizado ${quando(Portal.meta.ultima)}` : ""}`;
+    return `<div class="cartao vidro revenda-cartao">
+        <div class="cartao-topo"><h3>App da revenda <small>${pend.length ? `${fmtInt.format(pend.length)} por aprovar` : "nenhum pedido por aprovar"}</small></h3>
+          <div class="linha-acoes">
+            <button class="btn fantasma pequeno" data-sinc-revenda title="Enviar a maleta e ler os pedidos agora">${ico("sync")}<span>Atualizar</span></button>
+            <button class="btn fantasma pequeno" data-link-revenda title="Copiar o endereço do app para mandar à revendedora">${ico("copiar")}<span>Link do app</span></button>
+          </div></div>
+        <p class="ajuda">${esc(estado)}${Portal.meta.erro ? ` <span class="neg">· ${esc(Portal.meta.erro)}</span>` : ""}</p>
+        ${(Portal.meta.erros || {})[r.id] ? `<div class="aviso">${ico("alerta")}<span>${esc(Portal.meta.erros[r.id])}</span></div>` : ""}
+        ${pend.length ? `<div class="ped-lista">${pend.map((it) => `<div class="ped-item" data-ped="${esc(it.id)}">
+            <span class="tipo t-${esc(it.tipo)}">${esc(P.TIPOS[it.tipo] || it.tipo)}</span>
+            <div class="ped-txt"><b>${esc(descricaoPedido(it))}</b>
+              <small>${esc(dataHora(it.criadoEm || 0))}${it.texto ? " · " + esc(it.texto) : ""}${it.obs ? " · “" + esc(it.obs) + "”" : ""}</small>
+              ${(it.fotos || []).filter(fotoOk).length ? `<div class="ped-fotos">${it.fotos.filter(fotoOk).map((u) => `<img src="${esc(u)}" alt="Foto enviada" data-ped-foto>`).join("")}</div>` : ""}</div>
+            <div class="ped-acoes"><button class="btn fantasma pequeno" data-recusar>${ico("x")}<span>Recusar</span></button>
+              <button class="btn ouro pequeno" data-aprovar>${ico("check")}<span>${it.tipo === "reposicao" ? "Ver e enviar" : "Aprovar"}</span></button></div></div>`).join("")}</div>`
+        : ""}
+      </div>`;
+  }
+
+  function ligarRevenda(box, r) {
+    $$("[data-aprovar]", box).forEach((b) => b.onclick = () => aprovarPedido(r.id, b.closest("[data-ped]").dataset.ped));
+    $$("[data-recusar]", box).forEach((b) => b.onclick = () => recusarPedido(r.id, b.closest("[data-ped]").dataset.ped));
+    $$("[data-ped-foto]", box).forEach((im) => im.onclick = () => abrirModal({ titulo: "Foto enviada pela revendedora", icone: "foto", largo: true,
+      corpoHtml: `<img class="foto-grande" src="${esc(im.src)}" alt="">`, botoes: [{ texto: "Fechar", classe: "fantasma" }] }));
+    const ln = $("[data-link-revenda]", box);
+    if (ln) ln.onclick = async () => {
+      try { await navigator.clipboard.writeText(URL_REVENDA); toast("Link do app da revenda copiado", "ok"); }
+      catch (_) { toast(URL_REVENDA); }
+    };
+    const sc = $("[data-sinc-revenda]", box);
+    if (sc) sc.onclick = () => Sync.executar(true);
+  }
+
+  async function decidirPedido(revId, it, estado, extra) {
+    const r = E.revendedores.get(revId);
+    const decisoes = Object.assign(P.podarDecisoes(r.decisoes, agora()), { [it.id]: Object.assign({ estado, em: agora() }, extra || {}) });
+    await gravarColecao("revendedores", [Object.assign({}, r, { decisoes })]);
+    atualizarSelos();
+    if (E.vista === "revendedores") desenharRevendedores();
+  }
+
+  async function aprovarPedido(revId, id) {
+    const r = E.revendedores.get(revId);
+    const it = pedidosDe(r).find((x) => x.id === id);
+    if (!it || P.estado(it, r.decisoes) !== "aguardando") return;
+    if (it.tipo === "reposicao") return abrirReposicao(revId, it);
+    try {
+      if (it.tipo === "venda") {
+        const tem = M.qtdNaMaleta(r, it.pid), pedido = Math.trunc(Number(it.qtd) || 0), q = Math.min(pedido, tem);
+        if (!q) throw new Error("Esta peça já não está na maleta. Recuse o pedido.");
+        const p = E.produtos.get(it.pid), vivo = p && !p.excluido;
+        const preco = vivo ? C.arred(precoDe(it.pid), 2) : 0;
+        const ok = await confirmar({ titulo: "Aprovar venda", icone: "check", botao: "Aprovar venda",
+          texto: `Registar a venda de <b>${fmtInt.format(q)}× ${esc(p ? p.nome : it.nome)}</b> por <b>${esc(r.nome)}</b>, no total de <b>${esc(C.formatarEuro(preco * q))}</b>?`
+            + (q < pedido ? `<div class="aviso" style="margin-top:10px">${ico("alerta")}<span>Ela informou ${pedido} peça(s), mas a maleta só tem ${q}. Será aprovado o que existe.</span></div>` : "")
+            + (vivo && semLucro(p) ? `<div class="aviso" style="margin-top:10px">${ico("alerta")}<span>Este produto não dá lucro: a revendedora não recebe nada por ele.</span></div>` : "") });
+        if (!ok) return;
+        const atual = E.revendedores.get(revId);
+        const o = M.vender(atual, it.pid, p, q, preco, ctxMov(), vivo ? C.arred(gastosDe(it.pid), 4) : undefined);
+        o.mov.pedidoId = it.id;
+        await registrarMaleta(o.rev, [o]);
+        await decidirPedido(revId, it, "aprovado", q < pedido ? { nota: `Aprovadas ${q} de ${pedido} peças` } : {});
+        toast(`Venda aprovada: ${q}× ${o.mov.nome}`, "ok", { texto: "Desfazer", fn: () => desfazerVendas(revId, [o.mov.id], true) });
+      } else if (it.tipo === "foto") {
+        const p = E.produtos.get(it.pid);
+        if (!p || p.excluido) throw new Error("Esse produto já não existe. Recuse o pedido.");
+        const fotos = (it.fotos || []).filter(fotoOk);
+        if (!fotos.length) throw new Error("As fotos deste pedido já não estão disponíveis. Recuse e peça para enviar de novo.");
+        const livres = MAX_FOTOS - fotosDe(p).length;
+        if (livres <= 0) throw new Error(`“${p.nome}” já tem ${MAX_FOTOS} fotos. Remova uma na ficha do produto para aprovar.`);
+        if (!Drive.temToken()) throw new Error("Entre no Google Drive (botão da nuvem) e tente de novo.");
+        const usar = fotos.slice(0, livres);
+        const ok = await confirmar({ titulo: "Aprovar fotos", icone: "foto", botao: "Juntar ao produto",
+          texto: `Juntar ${usar.length === 1 ? "a foto enviada" : `as ${usar.length} fotos enviadas`} por <b>${esc(r.nome)}</b> às fotos de <b>${esc(p.nome)}</b>?`
+            + (fotos.length > usar.length ? `<br><br>Só cabem ${usar.length} (máximo ${MAX_FOTOS} por produto).` : "") });
+        if (!ok) return;
+        let n = 0;
+        for (const u of usar) {
+          const blob = await (await fetch(u)).blob();
+          const base = E.produtos.get(it.pid);
+          const fid = await Drive.enviarFoto(blob, (base.codigo ? base.codigo + " " : "") + base.nome + " (revenda)");
+          await DB.gravarFoto(fid, blob).catch(() => {});
+          Fotos.urls.set(fid, URL.createObjectURL(blob));
+          const atual = E.produtos.get(it.pid);
+          await confirmarMudancas([comFotos(atual, fotosDe(atual).concat(fid).slice(0, MAX_FOTOS))], "foto da revenda", { refiltrar: false, semHistorico: true });
+          n++;
+        }
+        await decidirPedido(revId, it, "aprovado", { nota: `${n} foto(s) adicionada(s) ao produto` });
+        toast(n > 1 ? `${n} fotos adicionadas a ${p.nome}` : `Foto adicionada a ${p.nome}`, "ok");
+      }
+    } catch (err) { toast(err.message || String(err), "erro"); }
+  }
+
+  function recusarPedido(revId, id) {
+    const r = E.revendedores.get(revId);
+    const it = pedidosDe(r).find((x) => x.id === id);
+    if (!it) return;
+    abrirModal({
+      titulo: "Recusar pedido", icone: "x",
+      corpoHtml: `<p><b>${esc(P.TIPOS[it.tipo] || "Pedido")}</b> de ${esc(r.nome)}: ${esc(descricaoPedido(it))}</p>
+        <label class="f"><span>Motivo (ela vê no app)</span><textarea class="campo" id="rc-motivo" rows="2" placeholder="ex.: a peça ainda está na maleta"></textarea></label>`,
+      botoes: [
+        { texto: "Cancelar", classe: "fantasma" },
+        { texto: "Recusar pedido", classe: "perigo", acao: async (el) => {
+          await decidirPedido(revId, it, "recusado", { motivo: $("#rc-motivo", el).value.trim().slice(0, 300) });
+          toast("Pedido recusado", "ok");
+        } },
+      ],
+    });
+  }
+
+  /** Pedido de reposição: escolher quantas peças de cada produto vão para a maleta. */
+  function abrirReposicao(revId, it) {
+    const r = E.revendedores.get(revId);
+    const itens = (it.itens || []).filter((x) => x && x.pid);
+    abrirModal({
+      titulo: `Reposição · ${r.nome}`, icone: "maleta", largo: true,
+      corpoHtml: `${it.texto ? `<p class="obs-ped">“${esc(it.texto)}”</p>` : ""}
+        ${itens.length ? `<div class="tabela-box"><table class="tabela"><thead><tr><th>Produto</th><th class="c">Pedido</th><th class="c">No estoque</th><th class="c">Enviar</th></tr></thead>
+          <tbody>${itens.map((x) => {
+            const p = E.produtos.get(x.pid), vivo = p && !p.excluido, disp = vivo ? Math.max(0, p.quantidade || 0) : 0;
+            return `<tr data-pid="${esc(x.pid)}"><td>${esc(vivo ? p.nome : (x.nome || "Produto removido"))} <small class="cod">${esc(vivo ? (p.codigo || p.codigo_fabri || "") : (x.codigo || ""))}</small></td>
+              <td class="c">${fmtInt.format(Number(x.qtd) || 0)}</td><td class="c">${fmtInt.format(disp)}</td>
+              <td class="c"><input class="campo rp-qtd" inputmode="numeric" value="${Math.min(disp, Math.trunc(Number(x.qtd) || 0))}" ${disp ? "" : "disabled"} aria-label="Peças a enviar"></td></tr>`;
+          }).join("")}</tbody></table></div>` : `<p class="nada">O pedido não tem produtos da lista; veja o texto acima.</p>`}
+        <p class="ajuda">As peças enviadas saem do estoque geral e entram na maleta, como em <b>Adicionar produtos</b>.</p>`,
+      botoes: [
+        { texto: "Recusar", classe: "fantasma", acao: () => { setTimeout(() => recusarPedido(revId, it.id), 50); } },
+        { texto: itens.length ? "Enviar para a maleta" : "Marcar como atendido", classe: "ouro", acao: async (el) => {
+          const lista = $$("tr[data-pid]", el).map((tr) => ({ pid: tr.dataset.pid, q: Math.trunc(Number($(".rp-qtd", tr).value) || 0) })).filter((x) => x.q > 0);
+          if (itens.length && !lista.length) throw new Error("Escolha pelo menos 1 peça para enviar, ou recuse o pedido.");
+          let rev = E.revendedores.get(revId);
+          const ops = [];
+          for (const { pid, q } of lista) { const o = M.enviar(rev, E.produtos.get(pid), q, ctxMov()); rev = o.rev; ops.push(o); }
+          if (ops.length) await registrarMaleta(rev, ops);
+          await decidirPedido(revId, it, "aprovado", { nota: ops.length ? "Enviado: " + ops.map((o) => `${o.mov.qtd}× ${o.mov.nome}`).join(", ") : "Atendido" });
+          toast(ops.length ? `${ops.reduce((s, o) => s + o.mov.qtd, 0)} peça(s) enviada(s) para a maleta de ${r.nome}` : "Pedido marcado como atendido", "ok");
+        } },
+      ],
+    });
+  }
+
+  /* ========================================================================
    * PAINEL
    * ===================================================================== */
   function desenharPainel() {
@@ -2130,6 +2440,7 @@
         ${kpi("Valor de venda do estoque", esc(C.formatarEuro(valor)), `custo ${esc(C.formatarEuro(custo))}`, "painel", "ouro")}
         ${kpi("Lucro potencial", esc(C.formatarEuro(lucro)), `margem média ${esc(C.formatarPct(lista.length ? somaLucro / lista.length : 0))}`, "calc")}
         <div class="kpi vidro clicavel" id="kpi-esg">${ico("alerta")}<small>Esgotados</small><b>${fmtInt.format(esg)}</b><span>clique para ver a lista</span></div>
+        ${totalPendentes() ? `<div class="kpi vidro clicavel kpi-alerta" id="kpi-ped">${ico("maleta")}<small>Pedidos da revenda</small><b>${fmtInt.format(totalPendentes())}</b><span>vendas, fotos e reposições por aprovar</span></div>` : ""}
         ${semL ? `<div class="kpi vidro clicavel kpi-alerta" id="kpi-semlucro">${ico("alerta")}<small>Sem lucro</small><b>${fmtInt.format(semL)}</b><span>preço de venda ≤ gastos · clique para ver</span></div>` : ""}
       </div>
       <div class="painel-grade">
@@ -2144,6 +2455,7 @@
     $("#vista-painel").insertAdjacentHTML("beforeend", htmlVendas());
     ligarVendas();
     $("#kpi-mal").onclick = () => irPara("revendedores");
+    if ($("#kpi-ped")) $("#kpi-ped").onclick = () => { const r = revVivos().find((x) => pendentesDe(x).length); if (r) E.revSel = r.id; irPara("revendedores"); abrirDetalheRev(true); };
     $$("[data-abrir-rev]").forEach((d) => d.onclick = () => { E.revSel = d.dataset.abrirRev; irPara("revendedores"); });
     if ($("#kpi-semlucro")) $("#kpi-semlucro").onclick = () => { limparFiltros(); F.estoque = "semlucro"; $("#f-estoque").value = "semlucro"; irPara("produtos"); aplicarFiltros(); };
     $("#kpi-esg").onclick = () => { limparFiltros(); F.estoque = "sem"; $("#f-estoque").value = "sem"; irPara("produtos"); aplicarFiltros(); };
@@ -2665,6 +2977,15 @@
           } else this.meta.modificadoEm = r.modificadoEm;
           try { await Drive.backupDiario(); } catch (err) { console.warn("backup diário falhou", err); }
         }
+        if (!Drive.compartilhado()) {
+          try { await Portal.sincronizar(); if (Portal.meta.erro) { Portal.meta.erro = ""; DB.gravarMeta("portal", Portal.meta); } }
+          catch (err) {
+            console.warn("app da revenda", err);
+            Portal.meta.erro = "App da revenda: " + (err.message || String(err));
+            DB.gravarMeta("portal", Portal.meta);
+            if (err.precisaLogin) throw err;
+          }
+        }
         this.meta.ultima = agora();
         if (this.edicoes === edicoesInicio) this.meta.sujo = false;
         await DB.gravarMeta("sync", this.meta);
@@ -2816,6 +3137,7 @@
     for (const m of await DB.todos("movimentos")) E.movimentos.set(m.id, m);
     recalcularMaletas();
     reindexarTudo();
+    await Portal.iniciar();
 
     montarFiltroCategorias();
     criarGrade();
@@ -2830,7 +3152,7 @@
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
     }
-    window.SBCadastro = { E, Sync, aplicarFiltros, confirmarMudancas, produtoNovo, versao: VERSAO }; // para diagnóstico na consola
+    window.SBCadastro = { E, Sync, Portal, docMaleta, aplicarFiltros, confirmarMudancas, produtoNovo, versao: VERSAO }; // para diagnóstico na consola
   }
 
   iniciar().catch((err) => {

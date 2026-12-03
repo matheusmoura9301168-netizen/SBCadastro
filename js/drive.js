@@ -20,8 +20,10 @@
   const PASTA_FOTOS = "Fotos";
   const ARQUIVO = "sbcadastro-dados.json";
   const MANTER_BACKUPS = 30;
-  const CHAVE_TOKEN = "sbcadastro.token";
-  const CHAVE_COMP = "sbcadastro.compartilhado";
+  // prefixo das chaves no localStorage: o app da revenda usa outro, para não misturar
+  // contas quando a mesma pessoa abre os dois apps no mesmo navegador
+  let PREF = "sbcadastro";
+  const K = (s) => PREF + "." + s;
 
   let clientId = "";
   let tokenClient = null;
@@ -45,7 +47,7 @@
 
   function lerToken() {
     try {
-      const t = JSON.parse(localStorage.getItem(CHAVE_TOKEN) || "null");
+      const t = JSON.parse(localStorage.getItem(K("token")) || "null");
       if (t && t.access_token && t.expira > Date.now() + 60000) return t;
     } catch (_) { /* ignorar */ }
     return null;
@@ -57,15 +59,14 @@
   }
 
   function compartilhado() {
-    try { const c = JSON.parse(localStorage.getItem(CHAVE_COMP) || "null"); return c && c.id ? c : null; }
+    try { const c = JSON.parse(localStorage.getItem(K("compartilhado")) || "null"); return c && c.id ? c : null; }
     catch (_) { return null; }
   }
 
   function configurado() { return !!clientId; }
   function temToken() { return !!lerToken(); }
 
-  const CHAVE_CONTA = "sbcadastro.conta";
-  const jaAutorizou = () => !!localStorage.getItem("sbcadastro.jaAutorizou");
+  const jaAutorizou = () => !!localStorage.getItem(K("jaAutorizou"));
 
   /**
    * Abre o pedido de token da Google. Tem de ser chamado de forma síncrona dentro
@@ -88,10 +89,10 @@
           return reject(new Error("É preciso autorizar o acesso ao Google Drive para sincronizar."));
         }
         const tok = { access_token: resp.access_token, expira: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
-        localStorage.setItem(CHAVE_TOKEN, JSON.stringify(tok));
-        localStorage.setItem("sbcadastro.jaAutorizou", "1");
+        localStorage.setItem(K("token"), JSON.stringify(tok));
+        localStorage.setItem(K("jaAutorizou"), "1");
         resolve(tok.access_token);
-        if (!localStorage.getItem(CHAVE_CONTA)) lembrarConta();
+        if (!localStorage.getItem(K("conta"))) lembrarConta();
       };
       tokenClient.error_callback = (err) => {
         const e = new Error(
@@ -101,7 +102,7 @@
         e.precisaLogin = true;
         reject(e);
       };
-      const conta = localStorage.getItem(CHAVE_CONTA) || "";
+      const conta = localStorage.getItem(K("conta")) || "";
       const op = { prompt: silencioso ? "none" : (jaAutorizou() ? "" : "consent") };
       if (conta) op.login_hint = conta;
       tokenClient.requestAccessToken(op);
@@ -112,7 +113,7 @@
   async function lembrarConta() {
     try {
       const j = await (await pedido(`${API}/about?fields=user(emailAddress)`)).json();
-      if (j.user && j.user.emailAddress) localStorage.setItem(CHAVE_CONTA, j.user.emailAddress);
+      if (j.user && j.user.emailAddress) localStorage.setItem(K("conta"), j.user.emailAddress);
     } catch (_) { /* não é essencial */ }
   }
 
@@ -137,7 +138,7 @@
   function precisaRenovar(margemMs) {
     if (!clientId || !jaAutorizou()) return false;
     try {
-      const t = JSON.parse(localStorage.getItem(CHAVE_TOKEN) || "null");
+      const t = JSON.parse(localStorage.getItem(K("token")) || "null");
       return !t || !t.access_token || t.expira < Date.now() + margemMs;
     } catch (_) { return true; }
   }
@@ -156,10 +157,10 @@
 
   function desconectar() {
     const t = lerToken();
-    localStorage.removeItem(CHAVE_TOKEN);
-    localStorage.removeItem("sbcadastro.jaAutorizou");
-    localStorage.removeItem(CHAVE_COMP);
-    localStorage.removeItem(CHAVE_CONTA);
+    localStorage.removeItem(K("token"));
+    localStorage.removeItem(K("jaAutorizou"));
+    localStorage.removeItem(K("compartilhado"));
+    localStorage.removeItem(K("conta"));
     cacheIds = {};
     if (t && root.google && root.google.accounts) root.google.accounts.oauth2.revoke(t.access_token, () => {});
   }
@@ -171,7 +172,7 @@
       headers: Object.assign({ Authorization: "Bearer " + t.access_token }, opcoes.headers || {}),
     }));
     if (resp.status === 401) {
-      localStorage.removeItem(CHAVE_TOKEN);
+      localStorage.removeItem(K("token"));
       const e = new Error("Sessão Google expirada — clique em Sincronizar para entrar.");
       e.precisaLogin = true;
       throw e;
@@ -190,7 +191,9 @@
       }
       let msg = resp.status + " " + resp.statusText;
       try { const j = await resp.json(); msg = (j.error && j.error.message) || msg; } catch (_) { /* */ }
-      throw new Error("Google Drive: " + msg);
+      const e = new Error("Google Drive: " + msg);
+      e.status = resp.status;
+      throw e;
     }
     return resp;
   }
@@ -344,13 +347,13 @@
     if (!f.capabilities || !f.capabilities.canEdit) throw new Error("Você só tem permissão de leitura. Peça para compartilhar a pasta SBCadastro como Editor.");
     const dono = f.owners && f.owners[0] ? (f.owners[0].displayName || f.owners[0].emailAddress) : "";
     const c = { id: f.id, nome: f.name, dono };
-    localStorage.setItem(CHAVE_COMP, JSON.stringify(c));
+    localStorage.setItem(K("compartilhado"), JSON.stringify(c));
     cacheIds = {};
     return c;
   }
 
   function desvincularCompartilhado() {
-    localStorage.removeItem(CHAVE_COMP);
+    localStorage.removeItem(K("compartilhado"));
     cacheIds = {};
   }
 
@@ -405,6 +408,116 @@ Content-Type: image/jpeg
     try { await pedido(`${API}/files/${id}`, { method: "DELETE" }); } catch (err) { console.warn("apagar foto", err); }
   }
 
-  root.SBDrive = { configurar, configurado, temToken, conectar, desconectar, precisaRenovar, preparar, renovarSilencioso, baixar, enviar, backupDiario,
+  /* ---------- arquivos do app da revenda ---------- */
+  function multipart(meta, texto) {
+    const limite = "sbjson" + Math.random().toString(36).slice(2);
+    return { tipo: `multipart/related; boundary=${limite}`,
+      corpo: `--${limite}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
+        `--${limite}\r\nContent-Type: application/json\r\n\r\n${texto}\r\n--${limite}--` };
+  }
+
+  /** Subpasta dentro de SBCadastro (cria se não existir). */
+  async function garantirSubpasta(nome) {
+    await garantirPastas();
+    const k = "sub:" + nome;
+    if (!cacheIds[k]) {
+      const f = await procurar(nome, cacheIds.pasta, true);
+      cacheIds[k] = f ? f.id : await criarPasta(nome, cacheIds.pasta);
+    }
+    return cacheIds[k];
+  }
+
+  /** Ficheiros de uma pasta: [{ id, name, modifiedTime, appProperties }]. */
+  async function listarPasta(pastaId) {
+    const consulta = `'${pastaId}' in parents and trashed=false`;
+    let out = [], pag = "";
+    do {
+      const url = `${API}/files?q=${encodeURIComponent(consulta)}&fields=nextPageToken,files(id,name,modifiedTime,appProperties)&pageSize=200${pag ? "&pageToken=" + encodeURIComponent(pag) : ""}`;
+      const j = await (await pedido(url, { cache: "no-store" })).json();
+      out = out.concat(j.files || []); pag = j.nextPageToken || "";
+    } while (pag);
+    return out;
+  }
+
+  /** Cria um JSON numa pasta. `props` = appProperties (para o achar depois). Devolve { id, modifiedTime }. */
+  async function criarJson(nome, pastaId, texto, props) {
+    const m = multipart({ name: nome, parents: [pastaId], mimeType: "application/json", appProperties: props || {} }, texto);
+    const r = await pedido(`${UPLOAD}/files?uploadType=multipart&fields=id,modifiedTime`, { method: "POST", headers: { "Content-Type": m.tipo }, body: m.corpo });
+    return r.json();
+  }
+
+  /** Substitui o conteúdo de um JSON. Devolve a nova data de modificação. */
+  async function atualizarJson(id, texto) {
+    const r = await pedido(`${UPLOAD}/files/${id}?uploadType=media&fields=id,modifiedTime&supportsAllDrives=true`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: texto,
+    });
+    return (await r.json()).modifiedTime;
+  }
+
+  async function lerTexto(id) {
+    return (await pedido(`${API}/files/${id}?alt=media&supportsAllDrives=true`, { cache: "no-store" })).text();
+  }
+
+  /** Metadados de um ficheiro, ou null se não existir / sem acesso. */
+  async function metaArquivo(id, campos) {
+    try {
+      return await (await pedido(`${API}/files/${id}?fields=${encodeURIComponent(campos || "id,name,modifiedTime,trashed")}&supportsAllDrives=true`, { cache: "no-store" })).json();
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) return null;
+      throw err;
+    }
+  }
+
+  /** Dá acesso a um e-mail. papel = "reader" | "writer". Com `mensagem`, a Google envia um e-mail à pessoa. Devolve o id da permissão. */
+  async function compartilhar(id, email, papel, mensagem) {
+    const notificar = !!mensagem;
+    const url = `${API}/files/${id}/permissions?fields=id&sendNotificationEmail=${notificar}` + (notificar ? "&emailMessage=" + encodeURIComponent(mensagem) : "");
+    const r = await pedido(url, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "user", role: papel, emailAddress: email }) });
+    return (await r.json()).id;
+  }
+
+  async function removerPermissao(id, permId) {
+    try { await pedido(`${API}/files/${id}/permissions/${permId}`, { method: "DELETE" }); }
+    catch (err) { if (err.status !== 404 && err.status !== 403) throw err; }
+  }
+
+  /**
+   * Seletor da Google para escolher ficheiros compartilhados com esta conta.
+   * Devolve [{ id, name }] (vazio se cancelar). Escolher dá a este app acesso a eles.
+   */
+  async function escolherNoDrive({ titulo, consulta, multiplos, chaveApi }) {
+    const token = await conectar(true);
+    await carregarPicker();
+    const P = root.google.picker;
+    return new Promise((resolve) => {
+      const vista = new P.DocsView(P.ViewId.DOCS).setMimeTypes("application/json").setOwnedByMe(false).setMode(P.DocsViewMode.LIST);
+      if (consulta) vista.setQuery(consulta);
+      const b = new P.PickerBuilder().addView(vista).setAppId(clientId.split("-")[0]).setOAuthToken(token)
+        .setLocale("pt-BR").setTitle(titulo || "Escolha os arquivos")
+        .setCallback((d) => {
+          if (d.action === P.Action.PICKED) resolve((d.docs || []).map((x) => ({ id: x.id, name: x.name })));
+          else if (d.action === P.Action.CANCEL) resolve([]);
+        });
+      if (multiplos) b.enableFeature(P.Feature.MULTISELECT_ENABLED);
+      if (chaveApi) b.setDeveloperKey(chaveApi);
+      b.build().setVisible(true);
+    });
+  }
+
+  /** E-mail da conta Google ligada (guardado depois do 1.º login). */
+  async function contaAtual() {
+    const c = localStorage.getItem(K("conta"));
+    if (c) return c;
+    const j = await (await pedido(`${API}/about?fields=user(emailAddress)`)).json();
+    const e = (j.user && j.user.emailAddress) || "";
+    if (e) localStorage.setItem(K("conta"), e);
+    return e;
+  }
+
+  /** Muda o prefixo das chaves guardadas no navegador (o app da revenda usa "sbrevenda"). */
+  function usarPrefixo(p) { PREF = p; cacheIds = {}; tokenClient = null; }
+
+  root.SBDrive = { usarPrefixo, garantirSubpasta, listarPasta, criarJson, atualizarJson, lerTexto, metaArquivo, compartilhar, removerPermissao, escolherNoDrive, contaAtual, configurar, configurado, temToken, conectar, desconectar, precisaRenovar, preparar, renovarSilencioso, baixar, enviar, backupDiario,
     compartilhado, escolherCompartilhado, desvincularCompartilhado, enviarFoto, baixarFoto, urlFotoPublica, apagarFoto };
 })(globalThis);

@@ -797,3 +797,30 @@ select.g-editor { height: auto; }
   .g-foto-acoes .btn { height: 40px; }
 }
 a.tel { color: inherit; }
+
+/* ---------- app da revenda (lado da loja) ---------- */
+.selo { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px;
+  background: var(--perigo, #e5484d); color: #fff; font: 700 10.5px/1 system-ui, sans-serif; font-style: normal; vertical-align: middle; }
+.nav-item { position: relative; }
+.nav-item > .selo { position: absolute; top: 4px; left: 26px; margin: 0; }
+.revenda-cartao .ajuda { margin: 0; }
+.ped-lista { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.ped-item { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 10px 12px; border: 1px solid var(--vidro-borda); border-radius: 14px; background: var(--hover); }
+.ped-item .tipo { margin-top: 2px; font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--hover); color: var(--texto-2); white-space: nowrap; }
+.ped-item .tipo.t-venda { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.ped-txt { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ped-txt b { font-weight: 600; overflow-wrap: anywhere; }
+.ped-txt small { color: var(--texto-3); overflow-wrap: anywhere; }
+.ped-fotos { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.ped-fotos img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; cursor: zoom-in; border: 1px solid var(--vidro-borda); }
+.ped-acoes { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ped-item .tipo.t-foto { background: color-mix(in srgb, #7cc4ff 16%, transparent); color: #7cc4ff; }
+.ped-item .tipo.t-reposicao { background: color-mix(in srgb, #c9a0ff 16%, transparent); color: #c9a0ff; }
+.obs-ped { margin: 0 0 10px; color: var(--texto-2); font-style: italic; }
+.rp-qtd { width: 70px; text-align: center; }
+@media (max-width: 720px) {
+  .ped-item { grid-template-columns: 1fr; }
+  .ped-acoes { justify-content: stretch; }
+  .ped-acoes .btn { flex: 1; }
+  .nav-item > .selo { top: 2px; left: auto; right: 18%; }
+}

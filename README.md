@@ -39,6 +39,21 @@ A coluna **Estoque geral** são as peças guardadas na loja. A coluna **Em malet
 Todos os movimentos ficam no histórico do revendedor e são sincronizados entre os PCs como os produtos.
 Se um revendedor for excluído, as peças da maleta voltam ao estoque geral.
 
+## App da revenda (`/revenda/`)
+
+Um segundo app, só para as revendedoras, sem servidor. Para cada revendedor com **Gmail para o app da revenda**, o app da loja guarda no Drive
+(pasta `SBCadastro/Revendedores`) e compartilha só com esse Gmail:
+
+| Arquivo | Quem escreve | Conteúdo |
+|---|---|---|
+| `SB Joias - Maleta - <nome>.json` | a loja (a revendedora só lê) | peças da maleta com preço de venda e fotos, vendas aprovadas e o total da parte dela no período, acertos anteriores, respostas aos pedidos, catálogo (peças com estoque). **Sem** custos, gastos ou lucro por peça. |
+| `SB Joias - Pedidos - <nome>.json` | a revendedora | vendas informadas, fotos enviadas (embutidas, pequenas) e pedidos de reposição |
+
+Cada arquivo tem um só escritor, por isso não há conflitos. A loja aprova ou recusa cada pedido no cartão **App da revenda** do revendedor;
+enquanto houver vendas por aprovar, o acerto não pode ser fechado. A revendedora entra com o Gmail e, na 1.ª vez, escolhe os 2 arquivos no
+seletor da Google (exigência da permissão `drive.file`). No app dela: maleta, **Vendi**, enviar fotos, **Cliente** (WhatsApp com foto, nome e preço),
+reposição pelo catálogo e histórico de acertos. Apagar o Gmail do cadastro tira o acesso na sincronização seguinte.
+
 ## Fórmula
 
 ```
@@ -107,6 +122,8 @@ a outras contas Google (cada pessoa com a sua conta, usando a pasta compartilhad
 | `js/db.js` | Armazenamento local (IndexedDB) |
 | `js/sync-core.js` | Fusão entre PCs: vence a alteração mais recente; exclusões propagam-se |
 | `js/maletas.js` | Maletas: enviar, devolver, vender e acerto (estoque geral ↔ maleta) |
+| `js/portal.js` | Formato dos arquivos do app da revenda (maleta e pedidos), usado pelos dois apps |
+| `revenda/` | App da revenda (página, lógica, estilos, manifest e service worker próprios) |
 | `js/drive.js` | Google Drive REST v3 + login Google Identity Services (permissão `drive.file`) |
 | `js/app.js` | Estado, ações, painel, configurações e orquestração da sincronização |
 | `js/config.js` | ID do cliente OAuth (público) |

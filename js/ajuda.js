@@ -120,6 +120,32 @@
         <p>Logo a seguir, o aviso no canto tem o botão <b>Desfazer</b>. Depois, no <b>Histórico</b> do revendedor, cada “Vendido” tem o botão <b>Desfazer</b>: a peça volta para a maleta e sai do acerto. Vendas que já entraram num acerto pago não podem ser desfeitas.</p>`,
     },
     {
+      id: "revenda", icone: "maleta", titulo: "App da revenda (para as revendedoras)",
+      html: `
+        <p>Cada revendedora pode ver a <b>própria maleta</b> no telemóvel, informar vendas, enviar fotos e pedir reposição. Não precisa de servidor: a loja compartilha com o Gmail dela 2 arquivos no Google Drive (pasta <i>SBCadastro/Revendedores</i>), só com os dados dela.</p>
+        <h4>Ligar uma revendedora</h4>
+        <ol>
+          <li>Abra o revendedor → <b>Editar</b> → escreva o <b>Gmail para o app da revenda</b> → Guardar.</li>
+          <li>Na sincronização seguinte o app cria os arquivos e compartilha-os. A Google envia um e-mail à revendedora com o link do app.</li>
+          <li>Ela abre o link (ou use <b>Link do app</b> para mandar por WhatsApp), entra com o Gmail e toca em <b>Abrir minha maleta</b>. Na janela da Google marca os 2 arquivos “SB Joias - Maleta …” e “SB Joias - Pedidos …”. Só na primeira vez.</li>
+        </ol>
+        <h4>O que ela vê</h4>
+        <ul>
+          <li>As peças da maleta com foto, código e <b>preço de venda</b>; o vendido no período e <b>o total da parte dela</b>; o histórico de acertos; o catálogo da loja (peças com estoque) para pedir reposição.</li>
+          <li>Ela <b>não vê</b> custos, gastos, lucro por peça, outros revendedores nem o resto dos dados da loja.</li>
+        </ul>
+        <h4>Aprovar os pedidos dela</h4>
+        <ul>
+          <li>Os pedidos aparecem no cartão <b>App da revenda</b> do revendedor, com um selo vermelho no menu <b>Revendedores</b> e no Painel.</li>
+          <li><b>Venda</b> → Aprovar regista a venda como na conferência (fica “pelo app” no histórico). <b>Foto</b> → Aprovar junta as fotos ao produto. <b>Reposição</b> → escolha quantas peças enviar; saem do estoque geral para a maleta.</li>
+          <li><b>Recusar</b> pede um motivo, que ela vê no app.</li>
+          <li>Enquanto houver vendas dela por aprovar, o <b>acerto não pode ser fechado</b>.</li>
+        </ul>
+        <h4>Tirar o acesso</h4>
+        <p>Apague o Gmail no cadastro (ou exclua o revendedor). Na sincronização seguinte o compartilhamento é removido.</p>
+        <p class="dica">O app da revenda é gerido pela conta Google dona dos dados. Um PC que usa “dados compartilhados” de outra conta não liga nem atualiza o app da revenda.</p>`,
+    },
+    {
       id: "painel", icone: "painel", titulo: "Painel e relatórios",
       html: `
         <ul>

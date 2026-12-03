@@ -332,3 +332,69 @@ test("preço de venda escrito substitui a sugestão; vazio usa a sugestão", () 
   assert.equal(C.normalizarProduto({ nome: "x", preco_venda: "" }).preco_venda, 0);
   assert.equal(C.normalizarProduto({ nome: "x", preco_venda: "52,5" }).preco_venda, 52.5);
 });
+
+
+/* ---------------- app da revenda (js/portal.js) ---------------- */
+const PT = require("../js/portal.js");
+const DIA = 86400000;
+
+test("arquivo da maleta: só preço de venda, total da parte dela, sem custos nem gastos", () => {
+  const rev = { id: "r1", nome: "Bruna", comissao: 0.5, decisoes: { velho: { estado: "aprovado", em: 1 }, novo: { estado: "recusado", em: 150 * DIA } } };
+  const p = { id: "p1", nome: "Anel", codigo: "101", tipo: "Anel", valor_real: 30, fotos: ["f1"] };
+  const doc = PT.montarMaleta({
+    rev, pedidosId: "ped1", agora: 200 * DIA,
+    itens: [{ pid: "p1", p, q: 2, preco: 12.345, fotos: p.fotos }, { pid: "x", p: { id: "x", excluido: true }, q: 1, preco: 1 }],
+    acerto: { desde: 5, pecas: 1, vendido: 12.35, gastos: 8, lucro: 4.35, comissao: 2.204, aReceber: 10.146,
+      vendas: [{ id: "m1", em: 6, produtoId: "p1", nome: "Anel", codigo: "101", qtd: 1, total: 12.35, gastos: 8 }] },
+    acertos: [{ id: "a1", em: 3, qtd: 4, total: 40, gastos: 20, lucro: 20, comissao: 10, aReceber: 30 }],
+    catalogo: [{ p, preco: 12.35, fotos: ["f1"] }],
+  });
+  assert.equal(doc.app, PT.APP_MALETA);
+  assert.equal(doc.pedidosId, "ped1");
+  assert.equal(doc.itens.length, 1);                       // o excluído não vai
+  assert.deepEqual(doc.itens[0], { pid: "p1", codigo: "101", nome: "Anel", tipo: "Anel", preco: 12.35, qtd: 2, fotos: ["f1"] });
+  assert.deepEqual(doc.periodo, { desde: 5, pecas: 1, vendido: 12.35, parte: 2.2, aEntregar: 10.15 });
+  assert.deepEqual(doc.acertos[0], { id: "a1", em: 3, pecas: 4, vendido: 40, parte: 10, entregue: 30 });
+  const texto = JSON.stringify(doc);
+  for (const proibido of ["gastos", "lucro", "valor_real", "comissao", "custo"]) assert.ok(!texto.includes(proibido), proibido + " não pode ir para a revendedora");
+  assert.ok(doc.decisoes.novo && !doc.decisoes.velho);      // respostas antigas saem
+  // assinatura ignora a hora de geração
+  assert.equal(PT.assinatura(doc), PT.assinatura(Object.assign({}, doc, { geradoEm: 99 })));
+});
+
+test("pedidos: fundir, estado, pendentes e peças aguardando", () => {
+  const a = [{ id: "1", tipo: "venda", pid: "p1", qtd: 2, criadoEm: 1, atualizadoEm: 1 }];
+  const b = [{ id: "1", tipo: "venda", pid: "p1", qtd: 2, criadoEm: 1, atualizadoEm: 5, cancelado: true }, { id: "2", tipo: "venda", pid: "p1", qtd: 1, criadoEm: 2, atualizadoEm: 2 }];
+  const f = PT.fundirPedidos(a, b);
+  assert.equal(f.length, 2);
+  assert.equal(f.find((x) => x.id === "1").cancelado, true);   // vence a alteração mais recente
+  const dec = { "3": { estado: "aprovado", em: 9 } };
+  const todos = f.concat([{ id: "3", tipo: "venda", pid: "p1", qtd: 4, criadoEm: 3, atualizadoEm: 3 }]);
+  assert.equal(PT.estado(todos[0], dec), "aguardando");
+  assert.equal(PT.estado(f.find((x) => x.id === "1"), dec), "cancelado");
+  assert.deepEqual(PT.pendentes(todos, dec).map((x) => x.id), ["2"]);
+  assert.equal(PT.pecasPendentes(todos, dec, "p1"), 1);
+});
+
+test("pedidos: poda tira fotos dos respondidos e apaga os antigos", () => {
+  const agora = 100 * DIA;
+  const itens = [
+    { id: "a", tipo: "foto", fotos: ["data:image/jpeg;base64,AAAA"], criadoEm: agora - DIA, atualizadoEm: agora - DIA },
+    { id: "b", tipo: "venda", criadoEm: agora - 60 * DIA, atualizadoEm: agora - 60 * DIA },
+    { id: "c", tipo: "venda", cancelado: true, criadoEm: agora - 9 * DIA, atualizadoEm: agora - 9 * DIA },
+    { id: "d", tipo: "venda", criadoEm: agora - 60 * DIA, atualizadoEm: agora - 60 * DIA },
+  ];
+  const dec = { a: { estado: "aprovado", em: agora - DIA }, b: { estado: "aprovado", em: agora - 50 * DIA } };
+  const r = PT.podar(itens, dec, agora);
+  assert.deepEqual(r.map((x) => x.id), ["a", "d"]);       // b respondido há > 45 dias; c cancelado há > 7; d ainda à espera
+  assert.deepEqual(r[0].fotos, []);
+  assert.equal(r[0].fotosRemovidas, 1);
+});
+
+test("arquivos: nomes seguros e validação do tipo", () => {
+  assert.equal(PT.nomeArquivo("maleta", "Ana/Maria"), "SB Joias - Maleta - Ana Maria.json");
+  assert.equal(PT.nomeArquivo("pedidos", ""), "SB Joias - Pedidos - Revendedor.json");
+  assert.throws(() => PT.lerDoc("{}", PT.APP_MALETA), /maleta/);
+  assert.throws(() => PT.lerDoc("não", PT.APP_PEDIDOS), /JSON/);
+  assert.deepEqual(PT.lerDoc(JSON.stringify({ app: PT.APP_PEDIDOS }), PT.APP_PEDIDOS).itens, []);
+});
