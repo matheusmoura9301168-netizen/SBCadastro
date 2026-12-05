@@ -132,3 +132,10 @@ body.rv { overflow: auto; min-height: 100%; }
 }
 .rv-retorno { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 0; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--perigo) 10%, transparent); color: var(--texto); font-size: 13px; }
 .rv-retorno svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--perigo); }
+.rv-cat { cursor: pointer; }
+.rv-cat .rv-foto { cursor: pointer; position: relative; }
+.rv-nfotos { position: absolute; right: 3px; bottom: 3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: rgba(0,0,0,.7); color: #fff; font: 600 11px/18px system-ui, sans-serif; font-style: normal; text-align: center; }
+.rv-passo .btn-ico[disabled] { opacity: .35; pointer-events: none; }
+.rv-ficha { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 12px 0 0; font-size: 14px; }
+.rv-ficha dt { color: var(--texto-2); }
+.rv-ficha dd { margin: 0; }

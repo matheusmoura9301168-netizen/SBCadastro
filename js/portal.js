@@ -54,7 +54,9 @@
       })),
       decisoes: podarDecisoes(rev.decisoes, o.agora),
       catalogo: (o.catalogo || []).filter((x) => x.p && !x.p.excluido).map((x) => ({
-        pid: x.p.id, codigo: cod(x.p), nome: x.p.nome || "", tipo: x.p.tipo || "", preco: arred2(x.preco), foto: (x.fotos || [])[0] || "",
+        pid: x.p.id, codigo: cod(x.p), nome: x.p.nome || "", tipo: x.p.tipo || "", preco: arred2(x.preco),
+        qtd: Math.max(0, Math.trunc(Number(x.p.quantidade) || 0)),   // estoque geral da loja
+        foto: (x.fotos || [])[0] || "", fotos: (x.fotos || []).slice(0, 6),
       })),
     };
   }

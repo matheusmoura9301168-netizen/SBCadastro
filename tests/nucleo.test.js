@@ -340,7 +340,7 @@ const DIA = 86400000;
 
 test("arquivo da maleta: só preço de venda, total da parte dela, sem custos nem gastos", () => {
   const rev = { id: "r1", nome: "Bruna", comissao: 0.5, decisoes: { velho: { estado: "aprovado", em: 1 }, novo: { estado: "recusado", em: 150 * DIA } } };
-  const p = { id: "p1", nome: "Anel", codigo: "101", tipo: "Anel", valor_real: 30, fotos: ["f1"] };
+  const p = { id: "p1", nome: "Anel", codigo: "101", tipo: "Anel", valor_real: 30, quantidade: 4, fotos: ["f1"] };
   const doc = PT.montarMaleta({
     rev, pedidosId: "ped1", agora: 200 * DIA,
     itens: [{ pid: "p1", p, q: 2, preco: 12.345, fotos: p.fotos }, { pid: "x", p: { id: "x", excluido: true }, q: 1, preco: 1 }],
@@ -353,6 +353,7 @@ test("arquivo da maleta: só preço de venda, total da parte dela, sem custos ne
   assert.equal(doc.pedidosId, "ped1");
   assert.equal(doc.itens.length, 1);                       // o excluído não vai
   assert.deepEqual(doc.itens[0], { pid: "p1", codigo: "101", nome: "Anel", tipo: "Anel", preco: 12.35, qtd: 2, fotos: ["f1"] });
+  assert.deepEqual(doc.catalogo[0], { pid: "p1", codigo: "101", nome: "Anel", tipo: "Anel", preco: 12.35, qtd: 4, foto: "f1", fotos: ["f1"] });
   assert.deepEqual(doc.periodo, { desde: 5, pecas: 1, vendido: 12.35, parte: 2.2, aEntregar: 10.15 });
   assert.deepEqual(doc.acertos[0], { id: "a1", em: 3, pecas: 4, vendido: 40, parte: 10, entregue: 30 });
   const texto = JSON.stringify(doc);

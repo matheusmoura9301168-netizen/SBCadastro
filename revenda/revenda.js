@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.1.0";
+  const VERSAO = "1.2.0";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -592,7 +592,8 @@
     const cat = S.maleta.catalogo || [];
     box.innerHTML = `
       <div class="rv-barra"><h2>Pedir reposição</h2><button class="btn pequeno" data-escrito>${ico("lista")}<span>Pedir por escrito</span></button></div>
-      <p class="ajuda">Escolha as peças que quer receber (${fmtInt.format(cat.length)} disponíveis na loja). A loja confirma e põe na sua maleta.</p>
+      <p class="ajuda">Escolha as peças que quer receber (${fmtInt.format(cat.length)} produto(s) com estoque na loja). Toque num produto para ver as fotos.
+        O pedido só fica confirmado quando a loja aceitar: ela pode enviar menos peças ou recusar.</p>
       <label class="busca vidro rv-busca">${ico("busca")}<input id="rv-busca-cat" type="search" placeholder="Procurar código ou nome…" autocomplete="off" value="${esc(U.buscaCat)}"></label>
       <div class="rv-lista" id="rv-cat"></div>
       <div class="rv-carrinho vidro forte" id="rv-carrinho" hidden>
@@ -604,16 +605,43 @@
     $("#rv-cat").onclick = (e) => {
       const card = e.target.closest("[data-pid]");
       if (!card) return;
-      const pid = card.dataset.pid, n = U.carrinho.get(pid) || 0;
-      if (e.target.closest("[data-mais]")) U.carrinho.set(pid, n + 1);
-      else if (e.target.closest("[data-menos]")) { if (n <= 1) U.carrinho.delete(pid); else U.carrinho.set(pid, n - 1); }
-      else return;
-      listaCatalogo(); atualizarCarrinho();
+      const pid = card.dataset.pid;
+      if (e.target.closest("[data-mais]")) mudarCarrinho(pid, +1);
+      else if (e.target.closest("[data-menos]")) mudarCarrinho(pid, -1);
+      else { const x = (S.maleta.catalogo || []).find((c) => c.pid === pid); if (x) verProdutoLoja(x); }
     };
     $("[data-limpar]", box).onclick = () => { U.carrinho.clear(); listaCatalogo(); atualizarCarrinho(); };
     $("[data-enviar]", box).onclick = enviarReposicao;
     $("[data-escrito]", box).onclick = () => enviarReposicao(true);
     listaCatalogo(); atualizarCarrinho();
+  }
+
+  /** Estoque da loja (arquivos antigos não traziam: aí não limita). */
+  const estoqueLoja = (x) => (typeof x.qtd === "number" ? x.qtd : Infinity);
+
+  function mudarCarrinho(pid, delta) {
+    const x = (S.maleta.catalogo || []).find((c) => c.pid === pid);
+    const n = (U.carrinho.get(pid) || 0) + delta;
+    if (x && delta > 0 && n > estoqueLoja(x)) return toast(`A loja tem só ${fmtInt.format(x.qtd)} disponível(is) deste produto.`, "erro");
+    if (n <= 0) U.carrinho.delete(pid); else U.carrinho.set(pid, n);
+    listaCatalogo(); atualizarCarrinho();
+  }
+
+  /** Fotos e dados de um produto do estoque da loja. */
+  function verProdutoLoja(x) {
+    const l = (x.fotos && x.fotos.length ? x.fotos : x.foto ? [x.foto] : []).slice(0, 6);
+    const n = U.carrinho.get(x.pid) || 0;
+    abrirModal({ titulo: x.nome || "Produto", icone: "foto",
+      corpoHtml: `${l.length ? `<div class="rv-galeria">${l.map((id) => `<img src="${esc(miniatura(id, 1000))}" alt="" referrerpolicy="no-referrer">`).join("")}</div>`
+          : `<p class="nada">Este produto ainda não tem fotos.</p>`}
+        <dl class="rv-ficha">
+          <dt>Código</dt><dd>${esc(x.codigo || "—")}</dd>
+          <dt>Tipo</dt><dd>${esc(x.tipo || "—")}</dd>
+          <dt>Valor</dt><dd><b>${esc(eur(x.preco))}</b></dd>
+          ${typeof x.qtd === "number" ? `<dt>Disponível na loja</dt><dd>${fmtInt.format(x.qtd)}</dd>` : ""}
+          ${n ? `<dt>No seu pedido</dt><dd>${fmtInt.format(n)}</dd>` : ""}
+        </dl>`,
+      botoes: [{ texto: "Fechar", classe: "fantasma" }, { texto: "Adicionar ao pedido", classe: "ouro", acao: () => { mudarCarrinho(x.pid, +1); } }] });
   }
 
   function listaCatalogo() {
@@ -624,9 +652,10 @@
     $("#rv-cat").innerHTML = mostra.length ? mostra.map((x) => {
       const n = U.carrinho.get(x.pid) || 0;
       return `<div class="rv-item rv-cat vidro${n ? " escolhido" : ""}" data-pid="${esc(x.pid)}">
-        <span class="rv-foto">${x.foto ? `<img src="${esc(miniatura(x.foto, 300))}" loading="lazy" alt="" referrerpolicy="no-referrer">` : ico("diamante")}</span>
-        <div class="rv-txt"><b>${esc(x.nome)}</b><small>${esc([x.codigo, x.tipo].filter(Boolean).join(" · "))}</small><div class="rv-linha"><span class="rv-preco">${esc(eur(x.preco))}</span></div></div>
-        <div class="rv-passo">${n ? `<button class="btn-ico" data-menos title="Menos">${ico("menos")}</button><b>${n}</b>` : ""}<button class="btn-ico${n ? "" : " ouro-ico"}" data-mais title="Quero esta">${ico("mais")}</button></div>
+        <span class="rv-foto" title="Ver fotos">${x.foto ? `<img src="${esc(miniatura(x.foto, 300))}" loading="lazy" alt="" referrerpolicy="no-referrer">` : ico("diamante")}${(x.fotos || []).length > 1 ? `<i class="rv-nfotos">${x.fotos.length}</i>` : ""}</span>
+        <div class="rv-txt"><b>${esc(x.nome)}</b><small>${esc(["Cód. " + (x.codigo || "—"), x.tipo].filter(Boolean).join(" · "))}</small>
+          <div class="rv-linha"><span class="rv-preco">${esc(eur(x.preco))}</span>${typeof x.qtd === "number" ? `<span class="rv-q">${fmtInt.format(x.qtd)} disponível(is) na loja</span>` : ""}</div></div>
+        <div class="rv-passo">${n ? `<button class="btn-ico" data-menos title="Menos">${ico("menos")}</button><b>${n}</b>` : ""}<button class="btn-ico${n ? "" : " ouro-ico"}" data-mais title="Quero esta" ${n >= estoqueLoja(x) ? "disabled" : ""}>${ico("mais")}</button></div>
       </div>`;
     }).join("") + (res.length > mostra.length ? `<p class="nada">A mostrar ${mostra.length} de ${fmtInt.format(res.length)}. Escreva para filtrar.</p>` : "")
       : `<p class="nada">${cat.length ? "Nenhuma peça encontrada." : "A loja ainda não publicou o catálogo."}</p>`;
