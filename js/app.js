@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.15.0";
+  const VERSAO = "2.15.1";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -2319,10 +2319,69 @@
     precisa() { return [...E.revendedores.values()].some((r) => (!r.excluido && gmailValido(r.gmail)) || (r.portal && r.portal.perms)); },
 
     sincronizar() {
-      if (Drive.compartilhado() || !this.precisa()) return Promise.resolve();
+      if (!this.precisa()) return Promise.resolve();
       if (this.emCurso) return this.emCurso;
-      this.emCurso = this._sinc().finally(() => { this.emCurso = null; });
+      // PC com os dados compartilhados de outra conta: não cria nem compartilha arquivos (isso é do PC da conta dona),
+      // mas lê os pedidos e atualiza a maleta, para os pedidos aparecerem em todos os PCs da loja
+      this.emCurso = (Drive.compartilhado() ? this._sincLeitura() : this._sinc()).finally(() => { this.emCurso = null; });
       return this.emCurso;
+    },
+
+    /** Lê o arquivo de pedidos se mudou desde a última leitura neste PC. Devolve os pedidos novos por aprovar. */
+    async _lerPedidos(r, modRemoto) {
+      const local = E.pedidos.get(r.id);
+      if (!modRemoto || (local && local.mod === modRemoto)) return [];
+      const d = P.lerDoc(await Drive.lerTexto(r.portal.pedidosId), P.APP_PEDIDOS);
+      const antes = new Set(P.pendentes(local ? local.doc.itens : [], r.decisoes).map((it) => it.id));
+      E.pedidos.set(r.id, { doc: d, mod: modRemoto });
+      return P.pendentes(d.itens, r.decisoes).filter((it) => !antes.has(it.id));
+    },
+
+    async _concluir(erros, mudados, novos, quem) {
+      this.meta.erros = erros;
+      if (mudados.length) await gravarColecao("revendedores", mudados);
+      this.meta.ultima = agora();
+      await DB.gravarMeta("portal", this.meta);
+      await DB.gravarMeta("pedidosRevenda", Object.fromEntries(E.pedidos));
+      atualizarSelos();
+      if (novos) {
+        const r = revVivos().find((x) => x.nome === quem[0]);
+        toast(`${quem.join(", ")}: ${novos === 1 ? "1 pedido novo" : novos + " pedidos novos"} pelo app da revenda`, "ok",
+          r ? { texto: "Ver", fn: () => { E.revSel = r.id; irPara("revendedores"); desenharRevendedores(); abrirDetalheRev(true); } } : undefined);
+      }
+      if ((novos || mudados.length) && E.vista === "revendedores") desenharRevendedores();
+    },
+
+    /** PC com os dados de outra conta: só lê os pedidos e atualiza a maleta (arquivos já criados pelo PC da conta dona). */
+    async _sincLeitura() {
+      const erros = {}, quem = [];
+      let novos = 0;
+      for (const r of [...E.revendedores.values()]) {
+        const pt = r.portal || {};
+        if (r.excluido || !gmailValido(r.gmail) || !pt.pedidosId) continue;
+        try {
+          const fp = await Drive.metaArquivo(pt.pedidosId, "id,modifiedTime,trashed");
+          if (!fp || fp.trashed) {
+            erros[r.id] = "Este PC não consegue abrir os arquivos desta revendedora. Confirme que a pasta SBCadastro está compartilhada com esta conta como Editor.";
+            continue;
+          }
+          const chegaram = await this._lerPedidos(r, fp.modifiedTime);
+          if (chegaram.length) { novos += chegaram.length; quem.push(r.nome); }
+          // a maleta (com as aprovações feitas aqui) — se esta conta puder editar; senão fica para o PC da conta dona
+          if (pt.maletaId && pt.perms) {
+            const doc = docMaleta(r), ass = P.assinatura(doc);
+            if (this.meta.publicados[r.id] !== ass) {
+              try { await Drive.atualizarJson(pt.maletaId, JSON.stringify(doc)); this.meta.publicados[r.id] = ass; }
+              catch (err) { if (err.precisaLogin) throw err; console.warn("maleta não publicada neste PC", r.nome, err); }
+            }
+          }
+        } catch (err) {
+          if (err.precisaLogin) throw err;
+          console.warn("app da revenda", r.nome, err);
+          erros[r.id] = err.message || String(err);
+        }
+      }
+      await this._concluir(erros, [], novos, quem);
     },
 
     async _sinc() {
@@ -2374,14 +2433,9 @@
             this.meta.publicados[r.id] = ass;
           }
           // ler os pedidos (só se o arquivo mudou)
-          const fp = porId.get(pt.pedidosId), local = E.pedidos.get(r.id);
-          if (fp && (!local || local.mod !== fp.modifiedTime)) {
-            const d = P.lerDoc(await Drive.lerTexto(pt.pedidosId), P.APP_PEDIDOS);
-            const antes = new Set(P.pendentes(local ? local.doc.itens : [], r.decisoes).map((it) => it.id));
-            const chegaram = P.pendentes(d.itens, r.decisoes).filter((it) => !antes.has(it.id));
-            E.pedidos.set(r.id, { doc: d, mod: fp.modifiedTime });
-            if (chegaram.length) { novos += chegaram.length; quem.push(r.nome); }
-          }
+          const fp = porId.get(pt.pedidosId);
+          const chegaram = await this._lerPedidos(r, fp && fp.modifiedTime);
+          if (chegaram.length) { novos += chegaram.length; quem.push(r.nome); }
         } catch (err) {
           if (err.precisaLogin) throw err;
           console.warn("app da revenda", r0.nome, err);
@@ -2391,18 +2445,7 @@
           if (mudou) mudados.push(Object.assign({}, r0, { portal: pt }));
         }
       }
-      this.meta.erros = erros;
-      if (mudados.length) await gravarColecao("revendedores", mudados);
-      this.meta.ultima = agora();
-      await DB.gravarMeta("portal", this.meta);
-      await DB.gravarMeta("pedidosRevenda", Object.fromEntries(E.pedidos));
-      atualizarSelos();
-      if (novos) {
-        const r = revVivos().find((x) => x.nome === quem[0]);
-        toast(`${quem.join(", ")}: ${novos === 1 ? "1 pedido novo" : novos + " pedidos novos"} pelo app da revenda`, "ok",
-          r ? { texto: "Ver", fn: () => { E.revSel = r.id; irPara("revendedores"); desenharRevendedores(); abrirDetalheRev(true); } } : undefined);
-      }
-      if ((novos || mudados.length) && E.vista === "revendedores") desenharRevendedores();
+      await this._concluir(erros, mudados, novos, quem);
     },
   };
 
@@ -2421,7 +2464,7 @@
     const pend = pendentesDe(r);
     if (!gmailValido(r.gmail) && !pend.length) return "";
     const pt = r.portal || {};
-    const estado = Drive.compartilhado() ? "Este PC usa os dados de outra conta: o app da revenda é gerido no PC da conta dona dos dados."
+    const estado = Drive.compartilhado() ? (pt.pedidosId ? `Este PC usa os dados de outra conta: lê os pedidos e atualiza a maleta${E.pedidos.get(r.id) ? ` · lido ${quando(Portal.meta.ultima)}` : ""}. Criar e compartilhar os arquivos é feito no PC da conta dona.` : "Este PC usa os dados de outra conta: os arquivos desta revendedora são criados no PC da conta dona na próxima sincronização dele.")
       : !Drive.temToken() ? "Entre no Google Drive para compartilhar a maleta."
       : !pt.perms ? "A preparar: a maleta é compartilhada na próxima sincronização."
       : `Compartilhado com ${pt.gmail}${Portal.meta.publicados[r.id] ? ` · atualizado ${quando(Portal.meta.ultima)}` : ""}`;
@@ -3213,14 +3256,12 @@
           } else this.meta.modificadoEm = r.modificadoEm;
           try { await Drive.backupDiario(); } catch (err) { console.warn("backup diário falhou", err); }
         }
-        if (!Drive.compartilhado()) {
-          try { await Portal.sincronizar(); if (Portal.meta.erro) { Portal.meta.erro = ""; DB.gravarMeta("portal", Portal.meta); } }
-          catch (err) {
-            console.warn("app da revenda", err);
-            Portal.meta.erro = "App da revenda: " + (err.message || String(err));
-            DB.gravarMeta("portal", Portal.meta);
-            if (err.precisaLogin) throw err;
-          }
+        try { await Portal.sincronizar(); if (Portal.meta.erro) { Portal.meta.erro = ""; DB.gravarMeta("portal", Portal.meta); } }
+        catch (err) {
+          console.warn("app da revenda", err);
+          Portal.meta.erro = "App da revenda: " + (err.message || String(err));
+          DB.gravarMeta("portal", Portal.meta);
+          if (err.precisaLogin) throw err;
         }
         this.meta.ultima = agora();
         if (this.edicoes === edicoesInicio) this.meta.sujo = false;
