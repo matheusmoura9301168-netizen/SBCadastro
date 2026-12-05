@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.13.1";
+  const VERSAO = "2.14.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1399,13 +1399,15 @@
               <div><small>Revendedor (${esc(C.formatarPct(r.comissao || 0))} do lucro)</small><b>${eur(a.comissao)}</b><span>fica com ele</span></div>
               <div class="ouro"><small>A receber</small><b>${eur(a.aReceber)}</b><span>gastos + parte da loja</span></div></div>
             ${a.semLucro.length ? `<div class="aviso">${ico("alerta")}<span><b>${a.semLucro.length === 1 ? "1 venda" : a.semLucro.length + " vendas"} sem lucro</b> (${a.semLucro.map((m) => esc(m.nome)).join(", ")}): o preço não passou dos gastos, por isso o revendedor não recebe nada por ${a.semLucro.length === 1 ? "ela" : "elas"}.</span></div>` : ""}
-            <div class="linha-acoes"><button class="btn ouro pequeno" data-r="acerto">${ico("check")}<span>Registar acerto pago</span></button></div>`
-          : `<p class="nada">Nenhuma venda em aberto. Na conferência, marque na maleta as peças que o revendedor vendeu.</p>`}
+            <div class="linha-acoes"><button class="btn ouro pequeno" data-r="acerto">${ico("check")}<span>Fazer acerto</span></button></div>`
+          : `<p class="nada">Nenhuma venda em aberto. Na conferência, marque na maleta as peças que o revendedor vendeu.</p>
+            ${itens.length ? `<div class="linha-acoes"><button class="btn pequeno" data-r="acerto">${ico("check")}<span>Fazer acerto / conferir maleta</span></button></div>` : ""}`}
+          <p class="ajuda">O acerto é feito em 3 etapas: a loja confere a maleta, loja e revendedor resolvem o que falta e depois fecha-se o acerto.</p>
         </div>
         <div class="cartao vidro"><h3>Histórico <small>últimos movimentos</small></h3>
           <div class="historico">${hist.length ? hist.map((m) => `<div>
             <span class="tipo t-${esc(m.tipo)}">${esc(M.TIPOS[m.tipo] || m.tipo)}</span>
-            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}`}</span>
+            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}${m.conferencia ? ` · maleta conferida${m.conferencia.emAberto ? ` (${m.conferencia.emAberto} em aberto)` : ""}` : ""}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}`}</span>
             <b>${m.tipo === "venda" || m.tipo === "acerto" ? eur(m.total) : ""}</b>
             ${M.podeDesfazer(m, todosMovs, r) ? `<button class="btn fantasma pequeno h-desfazer" data-desfazer-venda="${esc(m.id)}" title="Desfazer esta venda: as peças voltam para a maleta">${ico("desfazer")}<span>Desfazer</span></button>` : "<i></i>"}
             <small>${esc(dataHora(m.em))}</small></div>`).join("") : `<p class="nada">Sem movimentos ainda.</p>`}</div>
@@ -1778,24 +1780,178 @@
     busca.focus();
   }
 
-  async function registrarAcerto(r) {
+  /* ---------- acerto em 3 etapas ----------
+   * 1) a loja confere a maleta (conta as peças) e as vendas já registadas;
+   * 2) loja e revendedor resolvem juntos o que falta (vendida, já devolvida ou continua em aberto);
+   * 3) fechamento: resumo das contas e registo do acerto pago. Nada é gravado antes do passo 3. */
+  function registrarAcerto(r) {
     const pendVendas = pendentesDe(r).filter((it) => it.tipo === "venda");
     if (pendVendas.length) {
-      return toast(`${r.nome} informou ${pendVendas.length === 1 ? "1 venda" : pendVendas.length + " vendas"} pelo app que ainda não ${pendVendas.length === 1 ? "foi aprovada" : "foram aprovadas"}. Aprove ou recuse antes de fechar o acerto.`, "erro");
+      return toast(`${r.nome} informou ${pendVendas.length === 1 ? "1 venda" : pendVendas.length + " vendas"} pelo app que ainda não ${pendVendas.length === 1 ? "foi aprovada" : "foram aprovadas"}. Aprove ou recuse antes de fazer o acerto.`, "erro");
     }
-    const a = M.acerto([...E.movimentos.values()], r, gastosDe);
-    if (!a.vendas.length) return;
-    const eur = (x) => esc(C.formatarEuro(x));
-    const ok = await confirmar({
-      titulo: "Registar acerto", botao: "Confirmar acerto", icone: "check",
-      texto: `Confirmar o acerto de <b>${esc(r.nome)}</b>: ${fmtInt.format(a.pecas)} peça(s) vendidas, total ${eur(a.vendido)},
-        gastos ${eur(a.gastos)}, lucro ${eur(a.lucro)}, revendedor fica com ${eur(a.comissao)} (${esc(C.formatarPct(r.comissao || 0))} do lucro), <b>a receber ${eur(a.aReceber)}</b>?`
-        + (a.semLucro.length ? `<div class="aviso" style="margin-top:10px">${ico("alerta")}<span>${a.semLucro.length} venda(s) sem lucro neste acerto.</span></div>` : ""),
-    });
-    if (!ok) return;
-    await gravarColecao("movimentos", [M.fecharAcerto(r, a, ctxMov())]);
-    desenharRevendedores();
-    toast("Acerto registado", "ok");
+    const revId = r.id;
+    const eur = (x) => esc(C.formatarEuro(x || 0));
+    const nomeP = (x) => (x.p ? x.p.nome : "Produto removido");
+    const codP = (x) => (x.p ? (x.p.codigo || x.p.codigo_fabri || "—") : "—");
+    const vivo = (x) => x.p && !x.p.excluido;
+    const itens = itensMaleta(r).sort((a, b) => colator.compare(nomeP(a), nomeP(b)));
+    const contado = new Map();        // id → peças contadas na maleta (vazio = ainda não contado)
+    const resol = new Map();          // id → { vend, dev } das peças em falta
+    let passo = 1;
+
+    const falta = (x) => Math.max(0, x.q - (contado.has(x.id) ? contado.get(x.id) : x.q));
+    const comFalta = () => itens.filter((x) => falta(x) > 0);
+    const porContar = () => itens.filter((x) => !contado.has(x.id)).length;
+
+    /** Simula as decisões da etapa 2 (sem gravar) e calcula o acerto resultante. */
+    function simular() {
+      let rev = E.revendedores.get(revId);
+      const ops = [];
+      let emAberto = 0;
+      for (const x of comFalta()) {
+        const f = falta(x), d = resol.get(x.id) || { vend: f, dev: 0 };
+        if (d.vend > 0) {
+          const o = M.vender(rev, x.id, x.p, d.vend, vivo(x) ? C.arred(precoDe(x.id), 2) : 0, ctxMov(), vivo(x) ? C.arred(gastosDe(x.id), 4) : undefined);
+          o.mov.conferencia = true; rev = o.rev; ops.push(o);
+        }
+        if (d.dev > 0) { const o = M.devolver(rev, x.id, x.p, d.dev, ctxMov()); rev = o.rev; ops.push(o); }
+        emAberto += f - d.vend - d.dev;
+      }
+      const movs = [...E.movimentos.values()].concat(ops.filter((o) => o.mov.tipo === "venda").map((o) => o.mov));
+      return { rev, ops, emAberto, a: M.acerto(movs, rev, gastosDe) };
+    }
+
+    const passos = `<ol class="ac-passos">${["Conferência da loja", "Conferência com o revendedor", "Fechamento"].map((t, i) =>
+      `<li class="${i + 1 === passo ? "atual" : i + 1 < passo ? "feito" : ""}"><b>${i + 1}</b><span>${t}</span></li>`).join("")}</ol>`;
+
+    function htmlPasso1() {
+      const a = M.acerto([...E.movimentos.values()], E.revendedores.get(revId), gastosDe);
+      return `${passos}
+        <p class="ajuda">Com a maleta à sua frente, conte as peças de cada produto e escreva quantas estão lá. <b>Tudo confere</b> preenche com o que o sistema espera.
+          As vendas já registadas desde o último acerto aparecem em baixo para conferir também.</p>
+        <div class="linha-acoes ac-acoes"><button class="btn pequeno" data-ac="tudo">${ico("check")}<span>Tudo confere</span></button>
+          <button class="btn fantasma pequeno" data-ac="limpar">Limpar contagem</button><small id="ac-cont"></small></div>
+        ${itens.length ? `<div class="tabela-box ac-tabela"><table class="tabela">
+          <thead><tr><th>Código</th><th>Produto</th><th class="c">No sistema</th><th class="c">Contadas</th><th class="c">Diferença</th></tr></thead>
+          <tbody>${itens.map((x) => `<tr data-id="${esc(x.id)}"><td class="cod">${esc(codP(x))}</td><td>${esc(nomeP(x))}</td><td class="c"><b>${fmtInt.format(x.q)}</b></td>
+            <td class="c"><input class="campo ac-qtd" inputmode="numeric" placeholder="?" value="${contado.has(x.id) ? contado.get(x.id) : ""}" aria-label="Peças contadas"></td>
+            <td class="c ac-dif"></td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="nada">A maleta está vazia.</p>`}
+        <h4 class="ac-sub">Vendas já registadas neste período <small>${fmtInt.format(a.pecas)} peça(s) · ${eur(a.vendido)}</small></h4>
+        ${a.vendas.length ? `<div class="historico ac-vendas">${a.vendas.map((m) => `<div><span class="tipo t-venda">Vendido</span>
+            <span class="h-nome">${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}</span><b>${eur(m.total)}</b><i></i><small>${esc(dataHora(m.em))}</small></div>`).join("")}</div>`
+          : `<p class="nada">Nenhuma venda registada desde o último acerto.</p>`}`;
+    }
+
+    function htmlPasso2() {
+      const l = comFalta();
+      const extra = itens.filter((x) => contado.has(x.id) && contado.get(x.id) > x.q);
+      return `${passos}
+        ${l.length ? `<p class="ajuda">Faltam peças na maleta. Com ${esc(r.nome)}, confira cada uma e diga o que aconteceu.
+            As peças que não forem marcadas como vendidas nem devolvidas <b>continuam na maleta</b> para resolver depois.</p>
+          <div class="tabela-box ac-tabela"><table class="tabela">
+          <thead><tr><th>Produto</th><th class="c">Faltam</th><th class="c">Vendidas</th><th class="c">Já devolvidas à loja</th><th class="c">Em aberto</th></tr></thead>
+          <tbody>${l.map((x) => { const f = falta(x), d = resol.get(x.id) || { vend: f, dev: 0 };
+            return `<tr data-id="${esc(x.id)}" data-f="${f}"><td>${esc(nomeP(x))} <small class="ac-cod">${esc(codP(x))}</small>${vivo(x) ? `<br><small>${eur(precoDe(x.id))} cada</small>` : ""}</td>
+              <td class="c"><b class="neg">${fmtInt.format(f)}</b></td>
+              <td class="c"><input class="campo ac-vend" inputmode="numeric" value="${d.vend}" aria-label="Vendidas"></td>
+              <td class="c"><input class="campo ac-dev" inputmode="numeric" value="${d.dev}" aria-label="Já devolvidas"></td>
+              <td class="c ac-aberto"></td></tr>`; }).join("")}</tbody></table></div>`
+          : `<div class="aviso info">${ico("check")}<span><b>Nada em falta.</b> Todas as peças da maleta foram encontradas. Pode seguir para o fechamento.</span></div>`}
+        ${extra.length ? `<div class="aviso">${ico("alerta")}<span>Há peças <b>a mais</b> na contagem (${extra.map((x) => esc(nomeP(x))).join(", ")}). Confira se vieram de outra maleta ou se o estoque precisa de correção; o acerto não muda por isso.</span></div>` : ""}`;
+    }
+
+    function htmlPasso3() {
+      const { a, ops, emAberto } = simular();
+      const novasV = ops.filter((o) => o.mov.tipo === "venda"), devs = ops.filter((o) => o.mov.tipo === "devolucao");
+      return `${passos}
+        ${a.vendas.length ? `<div class="acerto">
+            <div><small>Vendido</small><b>${eur(a.vendido)}</b><span>${fmtInt.format(a.pecas)} peça(s)</span></div>
+            <div><small>Gastos das peças</small><b>${eur(a.gastos)}</b><span>custo, IVA, frete…</span></div>
+            <div><small>Lucro</small><b class="${a.lucro <= 0.005 ? "neg" : ""}">${eur(a.lucro)}</b><span>vendido − gastos</span></div>
+            <div><small>Revendedor (${esc(C.formatarPct(r.comissao || 0))} do lucro)</small><b>${eur(a.comissao)}</b><span>fica com ele</span></div>
+            <div class="ouro"><small>A receber</small><b>${eur(a.aReceber)}</b><span>gastos + parte da loja</span></div></div>`
+          : `<div class="aviso info">${ico("alerta")}<span>Não há vendas neste período: não há valores a acertar. Ao concluir, só fica registada a conferência.</span></div>`}
+        <ul class="conf-lista ac-resumo">
+          <li>Vendas já registadas antes: <b>${fmtInt.format(a.vendas.length - novasV.length)}</b></li>
+          ${novasV.length ? `<li>Vendas da conferência (entram agora): ${novasV.map((o) => `${o.mov.qtd}× ${esc(o.mov.nome)}`).join(", ")}</li>` : ""}
+          ${devs.length ? `<li>Devolvidas ao estoque geral: ${devs.map((o) => `${o.mov.qtd}× ${esc(o.mov.nome)}`).join(", ")}</li>` : ""}
+          ${emAberto ? `<li class="neg">${fmtInt.format(emAberto)} peça(s) em falta continuam na maleta, em aberto.</li>` : ""}
+        </ul>
+        ${a.semLucro.length ? `<div class="aviso">${ico("alerta")}<span>${a.semLucro.length} venda(s) sem lucro neste acerto: o revendedor não recebe nada por ${a.semLucro.length === 1 ? "ela" : "elas"}.</span></div>` : ""}
+        <p class="ajuda">Confirme só depois de receber o valor. O acerto fica no histórico e fecha estas vendas.</p>`;
+    }
+
+    const el = abrirModal({ titulo: `Acerto · ${r.nome}`, icone: "check", largo: true, corpoHtml: `<div id="ac-corpo"></div>`,
+      botoes: [{ texto: "Voltar", classe: "fantasma", acao: () => { if (passo === 1) return; passo--; desenhar(); return false; } },
+        { texto: "Seguinte", classe: "ouro", acao: avancar }] });
+    const [bVoltar, bSeg] = $$(".modal-rodape .btn", el);
+
+    function ler2() {
+      $$("#ac-corpo tr[data-f]", el).forEach((tr) => {
+        const f = Number(tr.dataset.f);
+        let vend = Math.max(0, Math.trunc(Number($(".ac-vend", tr).value) || 0));
+        let dev = Math.max(0, Math.trunc(Number($(".ac-dev", tr).value) || 0));
+        vend = Math.min(vend, f); dev = Math.min(dev, f - vend);
+        resol.set(tr.dataset.id, { vend, dev });
+        $(".ac-aberto", tr).innerHTML = f - vend - dev ? `<b class="neg">${f - vend - dev}</b>` : "0";
+      });
+    }
+
+    function atualizar1() {
+      $$("#ac-corpo tr[data-id]", el).forEach((tr) => {
+        const x = itens.find((i) => i.id === tr.dataset.id), v = $(".ac-qtd", tr).value.trim();
+        if (v === "") contado.delete(x.id); else contado.set(x.id, Math.max(0, Math.trunc(Number(v) || 0)));
+        const d = contado.has(x.id) ? contado.get(x.id) - x.q : null;
+        $(".ac-dif", tr).innerHTML = d === null ? "—" : d === 0 ? `<span class="ok">${ico("check")}</span>` : `<b class="${d < 0 ? "neg" : ""}">${d > 0 ? "+" : ""}${d}</b>`;
+        tr.classList.toggle("ac-falta", d !== null && d < 0);
+      });
+      const n = porContar();
+      $("#ac-cont", el).textContent = n ? `${n} produto(s) por contar` : "Tudo contado";
+    }
+
+    function desenhar() {
+      const c = $("#ac-corpo", el);
+      c.innerHTML = passo === 1 ? htmlPasso1() : passo === 2 ? htmlPasso2() : htmlPasso3();
+      bVoltar.style.visibility = passo === 1 ? "hidden" : "";
+      const { a } = passo === 3 ? simular() : { a: null };
+      bSeg.textContent = passo < 3 ? "Seguinte" : a && a.vendas.length ? "Confirmar acerto pago" : "Concluir conferência";
+      if (passo === 1) {
+        c.oninput = atualizar1;
+        $$("[data-ac]", c).forEach((b) => b.onclick = () => {
+          itens.forEach((x) => { if (b.dataset.ac === "tudo") contado.set(x.id, x.q); else contado.delete(x.id); });
+          desenhar();
+        });
+        atualizar1();
+      } else if (passo === 2) { c.oninput = ler2; ler2(); }
+      else c.oninput = null;
+      $("#ac-corpo", el).scrollIntoView({ block: "start" });
+    }
+
+    async function avancar() {
+      if (passo === 1) {
+        atualizar1();
+        if (porContar()) throw new Error(`Falta contar ${porContar()} produto(s). Use “Tudo confere” se a maleta estiver completa.`);
+        passo = 2; desenhar(); return false;
+      }
+      if (passo === 2) { ler2(); passo = 3; desenhar(); return false; }
+      // passo 3: gravar
+      const atual = E.revendedores.get(revId);
+      if (!atual || atual.excluido) throw new Error("Este revendedor já não existe.");
+      const { rev, ops, a, emAberto } = simular();
+      if (ops.length) await registrarMaleta(rev, ops);
+      const conf = { contadas: itens.reduce((s, x) => s + (contado.get(x.id) || 0), 0), faltas: comFalta().reduce((s, x) => s + falta(x), 0), emAberto };
+      if (a.vendas.length) {
+        await gravarColecao("movimentos", [Object.assign(M.fecharAcerto(E.revendedores.get(revId), a, ctxMov()), { conferencia: conf })]);
+        desenharRevendedores();
+        toast(`Acerto registado · a receber ${C.formatarEuro(a.aReceber)}`, "ok");
+      } else {
+        desenharRevendedores();
+        toast(emAberto ? `Conferência concluída · ${emAberto} peça(s) continuam em aberto` : "Conferência concluída: nada a acertar", "ok");
+      }
+    }
+
+    desenhar();
   }
 
   function romaneio(r) {

@@ -105,7 +105,7 @@
           <li>Na tabela da maleta, <b>marque as peças que ele diz que vendeu</b> (e quantas, se tiver mais de uma). Use o campo <b>Filtrar por código ou nome</b> para achar o item; escrevendo o código e apertando ${k("Enter")}, marca 1 peça desse item.</li>
           <li>Clique em <b>Registar como vendidas</b>. As não marcadas continuam na maleta.</li>
           <li>Para devolver peças ao estoque geral: o botão de voltar na linha, ou <b>Devolver tudo</b>.</li>
-          <li>Quando ele pagar, clique em <b>Registar acerto pago</b>.</li>
+          <li>Para fechar, clique em <b>Fazer acerto</b>. São 3 etapas: <b>1)</b> a loja conta as peças da maleta e confere as vendas já registadas; <b>2)</b> com o revendedor, diga o que aconteceu a cada peça em falta (vendida, já devolvida à loja ou continua em aberto na maleta); <b>3)</b> confira os valores e, depois de receber, clique em <b>Confirmar acerto pago</b>. Nada é gravado antes da etapa 3.</li>
         </ol>
         <h4>Como é feita a conta do acerto</h4>
         <p>O acerto é <b>só sobre o lucro</b> de cada peça vendida:</p>

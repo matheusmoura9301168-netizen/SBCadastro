@@ -33,7 +33,7 @@ A coluna **Estoque geral** são as peças guardadas na loja. A coluna **Em malet
 | **Devolver** (ou **Devolver tudo**) | As peças saem da maleta e voltam ao estoque geral. |
 | **Conferência** | Estar na maleta não significa estar vendido. Com o revendedor, marque na maleta as peças que ele diz que vendeu (e quantas, se tiver mais de uma) e clique em **Registar como vendidas**. As peças não marcadas continuam na maleta. A venda fica registada com o preço de venda atual. |
 | **Desfazer venda** | Marcou por engano? No aviso que aparece logo a seguir, ou no **Histórico** (botão **Desfazer** ao lado da venda), a peça volta para a maleta e sai do acerto. Só vale para vendas ainda não incluídas num acerto pago. |
-| **Registar acerto pago** | Fecha as vendas em aberto. O acerto é sobre o lucro: lucro = vendido − gastos das peças; o revendedor fica com a % dele do lucro; a receber = gastos + parte da loja. |
+| **Fazer acerto** (3 etapas) | 1) a loja conta as peças da maleta e confere as vendas já registadas; 2) loja e revendedor resolvem o que falta (vendida, já devolvida ou continua em aberto); 3) fechamento: resumo e **Confirmar acerto pago**, que fecha as vendas em aberto. Nada é gravado antes da etapa 3. O acerto é sobre o lucro: lucro = vendido − gastos das peças; o revendedor fica com a % dele do lucro; a receber = gastos + parte da loja. |
 | **Romaneio** | Imprime a lista da maleta com espaço para as assinaturas. |
 
 Todos os movimentos ficam no histórico do revendedor e são sincronizados entre os PCs como os produtos.

@@ -824,3 +824,24 @@ a.tel { color: inherit; }
   .ped-acoes .btn { flex: 1; }
   .nav-item > .selo { top: 2px; left: auto; right: 18%; }
 }
+
+/* acerto em 3 etapas */
+.ac-passos { display: flex; gap: 6px; list-style: none; margin: 0 0 12px; padding: 0; }
+.ac-passos li { flex: 1; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: var(--campo); border: 1px solid var(--campo-borda); color: var(--texto-3); font-size: 12.5px; min-width: 0; }
+.ac-passos li b { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--hover); font-size: 12px; }
+.ac-passos li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-passos li.atual { border-color: var(--ouro-borda); background: var(--ouro-fundo); color: var(--texto); }
+.ac-passos li.atual b { background: var(--ouro); color: #120e04; }
+.ac-passos li.feito b { background: color-mix(in srgb, var(--ouro) 35%, transparent); color: var(--texto); }
+.ac-acoes { margin: 8px 0; align-items: center; }
+.ac-acoes small { color: var(--texto-3); margin-left: auto; }
+.ac-tabela { max-height: 46vh; overflow: auto; }
+.ac-tabela .campo { width: 64px; text-align: center; padding: 6px; }
+.ac-tabela tr.ac-falta td { background: color-mix(in srgb, var(--perigo) 8%, transparent); }
+.ac-tabela .ok svg { width: 16px; height: 16px; color: #5f9f80; }
+.ac-cod { color: var(--texto-3); }
+.ac-sub { margin: 16px 0 6px; font-size: 14px; }
+.ac-sub small { color: var(--texto-3); font-weight: 400; margin-left: 6px; }
+.ac-vendas { max-height: 22vh; overflow: auto; }
+.ac-resumo { margin: 12px 0; }
+@media (max-width: 720px) { .ac-passos li span { display: none; } .ac-passos li.atual span { display: inline; } }
