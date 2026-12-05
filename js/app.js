@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.15.1";
+  const VERSAO = "2.15.2";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -2354,21 +2354,23 @@
 
     /** PC com os dados de outra conta: só lê os pedidos e atualiza a maleta (arquivos já criados pelo PC da conta dona). */
     async _sincLeitura() {
-      const erros = {}, quem = [];
+      const erros = {}, quem = [], semAcesso = {};
       let novos = 0;
       for (const r of [...E.revendedores.values()]) {
         const pt = r.portal || {};
         if (r.excluido || !gmailValido(r.gmail) || !pt.pedidosId) continue;
         try {
+          // com a permissão drive.file, esta conta só abre os arquivos que escolheu na janela da Google
           const fp = await Drive.metaArquivo(pt.pedidosId, "id,modifiedTime,trashed");
           if (!fp || fp.trashed) {
-            erros[r.id] = "Este PC não consegue abrir os arquivos desta revendedora. Confirme que a pasta SBCadastro está compartilhada com esta conta como Editor.";
+            semAcesso[r.id] = true;
+            erros[r.id] = `Este dispositivo ainda não tem acesso aos arquivos de ${r.nome}. Clique em “Dar acesso neste dispositivo” e escolha “SB Joias - Pedidos - ${r.nome}” (e também “SB Joias - Maleta - ${r.nome}”). Só é preciso uma vez.`;
             continue;
           }
           const chegaram = await this._lerPedidos(r, fp.modifiedTime);
           if (chegaram.length) { novos += chegaram.length; quem.push(r.nome); }
           // a maleta (com as aprovações feitas aqui) — se esta conta puder editar; senão fica para o PC da conta dona
-          if (pt.maletaId && pt.perms) {
+          if (pt.maletaId && pt.perms && await Drive.metaArquivo(pt.maletaId, "id")) {
             const doc = docMaleta(r), ass = P.assinatura(doc);
             if (this.meta.publicados[r.id] !== ass) {
               try { await Drive.atualizarJson(pt.maletaId, JSON.stringify(doc)); this.meta.publicados[r.id] = ass; }
@@ -2381,6 +2383,7 @@
           erros[r.id] = err.message || String(err);
         }
       }
+      this.meta.semAcesso = semAcesso;
       await this._concluir(erros, [], novos, quem);
     },
 
@@ -2476,6 +2479,7 @@
           </div></div>
         <p class="ajuda">${esc(estado)}${Portal.meta.erro ? ` <span class="neg">· ${esc(Portal.meta.erro)}</span>` : ""}</p>
         ${(Portal.meta.erros || {})[r.id] ? `<div class="aviso">${ico("alerta")}<span>${esc(Portal.meta.erros[r.id])}</span></div>` : ""}
+        ${Drive.compartilhado() && (Portal.meta.semAcesso || {})[r.id] ? `<div class="linha-acoes"><button class="btn ouro pequeno" data-dar-acesso>${ico("pessoas")}<span>Dar acesso neste dispositivo</span></button></div>` : ""}
         ${pend.length ? `<div class="ped-lista">${pend.map((it) => `<div class="ped-item" data-ped="${esc(it.id)}">
             <span class="tipo t-${esc(it.tipo)}">${esc(P.TIPOS[it.tipo] || it.tipo)}</span>
             <div class="ped-txt"><b>${esc(descricaoPedido(it))}</b>
@@ -2499,6 +2503,30 @@
     };
     const sc = $("[data-sinc-revenda]", box);
     if (sc) sc.onclick = () => Sync.executar(true);
+    const da = $("[data-dar-acesso]", box);
+    if (da) da.onclick = darAcessoRevenda;
+  }
+
+  /**
+   * Dispositivo com os dados de outra conta: a permissão drive.file só deixa abrir os arquivos
+   * escolhidos na janela da Google. Escolher aqui os arquivos das revendedoras dá esse acesso (uma vez).
+   */
+  async function darAcessoRevenda() {
+    try {
+      const docs = await Drive.escolherNoDrive({ titulo: "Escolha os arquivos “SB Joias - Pedidos …” e “SB Joias - Maleta …” das revendedoras",
+        consulta: "SB Joias", multiplos: true, chaveApi: window.SBCADASTRO_API_KEY || "" });
+      if (!docs.length) return;
+      const ids = new Set();
+      for (const r of E.revendedores.values()) { const pt = r.portal || {}; if (pt.pedidosId) ids.add(pt.pedidosId); if (pt.maletaId) ids.add(pt.maletaId); }
+      const uteis = docs.filter((d) => ids.has(d.id)).length;
+      if (!uteis) return toast("Esses arquivos não são das revendedoras cadastradas. Escolha os que começam por “SB Joias - Pedidos” e “SB Joias - Maleta”.", "erro");
+      toast(`Acesso dado a ${uteis} arquivo(s). A ler os pedidos…`, "ok");
+      await Portal.sincronizar();
+      if (E.vista === "revendedores") desenharRevendedores();
+      redesenharPortalCfg();
+      const falta = Object.keys(Portal.meta.semAcesso || {}).length;
+      if (falta) toast(`Ainda falta${falta === 1 ? "" : "m"} ${falta} revendedora(s): clique de novo em “Dar acesso neste dispositivo”.`);
+    } catch (err) { toast(err.message || String(err), "erro"); }
   }
 
   async function decidirPedido(revId, it, estado, extra) {
@@ -2867,7 +2895,10 @@
     return `<h3>App da revenda · conexão com o Drive</h3>
       <p class="ajuda">Os 2 arquivos de cada revendedora (Maleta e Pedidos), com quem estão compartilhados e quando o app dela esteve ligado pela última vez.
         <b>Verificar agora</b> confirma no Drive.</p>
-      ${comp ? `<div class="aviso">${ico("alerta")}<span>Este PC usa os dados compartilhados de outra conta: os arquivos das revendedoras são criados e compartilhados só no PC da conta dona.</span></div>` : ""}
+      ${comp ? `<div class="aviso">${ico("alerta")}<span>Este dispositivo usa os dados compartilhados de outra conta: os arquivos das revendedoras são criados e compartilhados só no PC da conta dona.
+        Para ver e aprovar os pedidos aqui, este dispositivo precisa de acesso aos arquivos de cada revendedora (uma vez).</span></div>
+        <div class="linha-acoes"><button class="btn ouro" id="c-dar-acesso">${ico("pessoas")}<span>Dar acesso neste dispositivo</span></button>
+          <small class="ajuda">${Object.keys(Portal.meta.semAcesso || {}).length ? `${Object.keys(Portal.meta.semAcesso).length} revendedora(s) ainda sem acesso` : Portal.meta.ultima ? "Todas as revendedoras com acesso" : ""}</small></div>` : ""}
       ${lista.length ? `<div class="tabela-box"><table class="tabela portal-con">
         <thead><tr><th>Revendedora</th><th>Arquivo da maleta</th><th>Arquivo de pedidos</th><th>App dela</th></tr></thead>
         <tbody>${lista.map((r) => {
@@ -2931,6 +2962,8 @@
     box.innerHTML = htmlConexaoRevenda();
     const b = $("#c-portal-ver", box);
     if (b) b.onclick = verificarConexoesRevenda;
+    const d = $("#c-dar-acesso", box);
+    if (d) d.onclick = darAcessoRevenda;
   }
 
   function ligarConfig() {
