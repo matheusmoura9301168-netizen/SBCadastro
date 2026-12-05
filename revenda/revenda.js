@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.2.0";
+  const VERSAO = "1.2.1";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -298,26 +298,39 @@
 
   async function escolherArquivos() {
     try {
-      const docs = await Drive.escolherNoDrive({ titulo: "Marque os 2 arquivos da SB Joias (Maleta e Pedidos)", consulta: "SB Joias", multiplos: true, chaveApi: CHAVE_API });
-      if (!docs.length) return;
-      toast("A abrir a maleta…");
-      let mal = null, ped = null;
-      for (const d of docs) {
-        try {
-          const j = JSON.parse(await Drive.lerTexto(d.id));
-          if (j && j.app === P.APP_MALETA) mal = { id: d.id, doc: j };
-          else if (j && j.app === P.APP_PEDIDOS) ped = { id: d.id, doc: j };
-        } catch (err) { console.warn(d.name, err); }
-      }
-      mal = mal || U.parcial.mal; ped = ped || U.parcial.ped;
+      // No telemóvel a janela da Google só deixa marcar 1 arquivo: pede-se um de cada vez
+      // (Maleta, depois Pedidos). No PC pode marcar os dois de uma vez.
+      let mal = U.parcial.mal || null, ped = U.parcial.ped || null;
+      const ler = async (docs) => {
+        for (const d of docs) {
+          try {
+            const j = JSON.parse(await Drive.lerTexto(d.id));
+            if (j && j.app === P.APP_MALETA) mal = { id: d.id, doc: j };
+            else if (j && j.app === P.APP_PEDIDOS) ped = { id: d.id, doc: j };
+          } catch (err) { console.warn(d.name, err); }
+        }
+      };
       // o arquivo da maleta indica o de pedidos: às vezes a Google já deixa abri-lo direto
-      if (mal && !ped && mal.doc.pedidosId) {
+      const tentarPedidosDireto = async () => {
+        if (!mal || ped || !mal.doc.pedidosId) return;
         try { const j = JSON.parse(await Drive.lerTexto(mal.doc.pedidosId)); if (j.app === P.APP_PEDIDOS) ped = { id: mal.doc.pedidosId, doc: j }; } catch (_) { /* precisa escolher */ }
+      };
+      for (let tentativa = 0; tentativa < 3 && (!mal || !ped); tentativa++) {
+        const qual = !mal ? "Maleta" : "Pedidos";
+        if (tentativa) toast(qual === "Pedidos" ? "Falta só mais um: agora o arquivo de Pedidos" : "Agora o arquivo da Maleta");
+        const docs = await Drive.escolherNoDrive({
+          titulo: `${!mal && !ped ? "Passo 1 de 2" : "Passo 2 de 2"}: toque em “SB Joias - ${qual} - …” e depois em Selecionar`,
+          consulta: `SB Joias ${qual}`, multiplos: true, chaveApi: CHAVE_API });
+        if (!docs.length) break;                     // fechou a janela
+        toast("A abrir…");
+        await ler(docs);
+        await tentarPedidosDireto();
       }
+      if (!mal && !ped) return;
       if (!mal || !ped) {
         U.parcial = { mal, ped };
-        U.erro = !mal ? "Falta o arquivo “SB Joias - Maleta - …”. Toque de novo em Abrir minha maleta e marque-o."
-          : "Falta o arquivo “SB Joias - Pedidos - …”. Toque de novo em Abrir minha maleta e marque-o também.";
+        U.erro = !mal ? "Falta o arquivo “SB Joias - Maleta - …”. Toque de novo em Abrir minha maleta para o escolher."
+          : "Falta o arquivo “SB Joias - Pedidos - …”. Toque de novo em Abrir minha maleta para o escolher.";
         return desenhar();
       }
       if (ped.doc.revendedorId && mal.doc.revendedor && ped.doc.revendedorId !== mal.doc.revendedor.id) {
@@ -347,7 +360,7 @@
           <p class="ajuda">Use o Gmail que deu à loja.</p>`
         : `<ol class="rv-passos">
             <li>Toque em <b>Abrir minha maleta</b>.</li>
-            <li>Na janela da Google, marque os <b>2 arquivos</b>: “SB Joias - Maleta - …” e “SB Joias - Pedidos - …”.</li>
+            <li>A janela da Google abre duas vezes: primeiro toque em <b>“SB Joias - Maleta - …”</b> e em <b>Selecionar</b>; depois em <b>“SB Joias - Pedidos - …”</b> e em <b>Selecionar</b>.</li>
             <li>Toque em <b>Selecionar</b>. Só é preciso fazer isto uma vez.</li></ol>
           <button class="btn ouro grande" id="rv-abrir">${ico("maleta")}<span>Abrir minha maleta</span></button>
           <p class="ajuda">${S.conta ? `Conta: <b>${esc(S.conta)}</b> · ` : ""}<button class="link" id="rv-trocar">trocar de conta</button></p>

@@ -127,7 +127,7 @@
         <ol>
           <li>Abra o revendedor → <b>Editar</b> → escreva o <b>Gmail para o app da revenda</b> → Guardar.</li>
           <li>Na sincronização seguinte o app cria os arquivos e compartilha-os. A Google envia um e-mail à revendedora com o link do app.</li>
-          <li>Ela abre o link (ou use <b>Link do app</b> para mandar por WhatsApp), entra com o Gmail e toca em <b>Abrir minha maleta</b>. Na janela da Google marca os 2 arquivos “SB Joias - Maleta …” e “SB Joias - Pedidos …”. Só na primeira vez.</li>
+          <li>Ela abre o link (ou use <b>Link do app</b> para mandar por WhatsApp), entra com o Gmail e toca em <b>Abrir minha maleta</b>. A janela da Google abre duas vezes: primeiro ela escolhe “SB Joias - Maleta …” e depois “SB Joias - Pedidos …” (um de cada vez, toque no arquivo e em Selecionar). Só na primeira vez.</li>
         </ol>
         <h4>O que ela vê</h4>
         <ul>
