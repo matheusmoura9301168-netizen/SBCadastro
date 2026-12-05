@@ -130,3 +130,5 @@ body.rv { overflow: auto; min-height: 100%; }
   .modal-fundo { padding: 10px; align-items: end; }
   .toasts { left: 12px; right: 12px; bottom: calc(92px + env(safe-area-inset-bottom)); align-items: stretch; }
 }
+.rv-retorno { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 0; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--perigo) 10%, transparent); color: var(--texto); font-size: 13px; }
+.rv-retorno svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--perigo); }

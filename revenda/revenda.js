@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.0.1";
+  const VERSAO = "1.1.0";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -251,7 +251,9 @@
       const novas = Object.entries(dec()).filter(([id]) => !decAntes[id] && S.itens.some((x) => x.id === id));
       if (novas.length) {
         const ap = novas.filter(([, d]) => d.estado === "aprovado").length, rc = novas.length - ap;
-        toast([ap && `${ap} pedido(s) aprovado(s)`, rc && `${rc} recusado(s)`].filter(Boolean).join(" · ") + " pela loja", rc ? "" : "ok",
+        const voltaram = novas.filter(([id, d]) => d.estado === "recusado" && (S.itens.find((x) => x.id === id) || {}).tipo === "venda").length;
+        toast([ap && `${ap} pedido(s) aprovado(s)`, rc && `${rc} recusado(s)`].filter(Boolean).join(" · ") + " pela loja"
+          + (voltaram ? ` · ${voltaram === 1 ? "1 venda não confirmada: as peças voltaram" : voltaram + " vendas não confirmadas: as peças voltaram"} para a maleta` : ""), rc ? "" : "ok",
           { texto: "Ver", fn: () => irPara("pedidos") });
       }
       desenhar();
@@ -412,8 +414,10 @@
   /* ---------- Maleta ---------- */
   function desenharMaleta(box) {
     const m = S.maleta, per = m.periodo || {};
-    const pecas = m.itens.reduce((s, x) => s + x.qtd, 0), valor = m.itens.reduce((s, x) => s + x.qtd * x.preco, 0);
-    const pendV = P.pendentes(S.itens, dec()).filter((x) => x.tipo === "venda");
+    // as vendas à espera de aprovação já saem da maleta (voltam se a loja recusar)
+    const d0 = dec(), livre = (x) => disponivel(x, d0);
+    const pecas = m.itens.reduce((s, x) => s + livre(x), 0), valor = m.itens.reduce((s, x) => s + livre(x) * x.preco, 0);
+    const pendV = P.pendentes(S.itens, d0).filter((x) => x.tipo === "venda");
     box.innerHTML = `
       <div class="rv-kpis">
         ${kpi("Na maleta", `${fmtInt.format(pecas)} pçs`, `${fmtInt.format(m.itens.length)} produto(s)`)}
@@ -421,7 +425,7 @@
         ${kpi("Vendido no período", esc(eur(per.vendido)), `${fmtInt.format(per.pecas || 0)} peça(s)${per.desde ? " desde " + data(per.desde) : ""}`)}
         ${kpi("A sua parte", esc(eur(per.parte)), "no período", "ouro")}
       </div>
-      ${pendV.length ? `<div class="aviso info">${ico("alerta")}<span>${pendV.length === 1 ? "1 venda está" : pendV.length + " vendas estão"} à espera da aprovação da loja e ainda não ${pendV.length === 1 ? "entra" : "entram"} nestes totais.</span></div>` : ""}
+      ${pendV.length ? `<div class="aviso info">${ico("alerta")}<span>${pendV.length === 1 ? "1 venda está" : pendV.length + " vendas estão"} à espera da aprovação da loja: as peças já saíram da maleta, mas só ${pendV.length === 1 ? "entra" : "entram"} no vendido e na sua parte depois de aprovada${pendV.length === 1 ? "" : "s"}. Se a loja recusar, as peças voltam para a maleta.</span></div>` : ""}
       <label class="busca vidro rv-busca">${ico("busca")}<input id="rv-busca" type="search" placeholder="Procurar código ou nome…" autocomplete="off" value="${esc(U.busca)}"></label>
       <div class="rv-lista" id="rv-lista"></div>`;
     $("#rv-busca").addEventListener("input", debounce((e) => { U.busca = e.target.value; listaMaleta(); }, 120));
@@ -438,6 +442,11 @@
     listaMaleta();
   }
 
+  /** Peças na maleta menos as vendas que ela informou e ainda esperam aprovação. */
+  function disponivel(x, d) {
+    return Math.max(0, (Number(x.qtd) || 0) - P.pecasPendentes(S.itens, d || dec(), x.pid));
+  }
+
   function listaMaleta() {
     const termos = semAcento(U.busca).split(/\s+/).filter(Boolean);
     const itens = S.maleta.itens.filter((x) => !termos.length || termos.every((t) => semAcento([x.codigo, x.nome, x.tipo].join(" ")).includes(t)))
@@ -449,8 +458,8 @@
       return `<div class="rv-item vidro" data-pid="${esc(x.pid)}">
         <button class="rv-foto" data-ver ${foto ? "" : "disabled"} aria-label="Ver fotos">${foto ? `<img src="${esc(miniatura(foto, 300))}" loading="lazy" alt="" referrerpolicy="no-referrer">` : ico("diamante")}</button>
         <div class="rv-txt"><b>${esc(x.nome)}</b><small>${esc([x.codigo, x.tipo].filter(Boolean).join(" · "))}</small>
-          <div class="rv-linha"><span class="rv-preco">${esc(eur(x.preco))}</span><span class="rv-q">${fmtInt.format(x.qtd)} na maleta</span>
-            ${pend ? `<span class="rv-pend">${fmtInt.format(pend)} aguardando</span>` : ""}</div></div>
+          <div class="rv-linha"><span class="rv-preco">${esc(eur(x.preco))}</span><span class="rv-q">${fmtInt.format(Math.max(0, x.qtd - pend))} na maleta</span>
+            ${pend ? `<span class="rv-pend" title="Já descontada(s) da maleta. Volta(m) se a loja recusar.">${fmtInt.format(pend)} vendida(s) · aguardando</span>` : ""}</div></div>
         <div class="rv-acoes">
           <button class="btn ouro pequeno" data-vendi>${ico("check")}<span>Vendi</span></button>
           <button class="btn pequeno" data-whats title="Enviar para cliente (WhatsApp)">${ico("whats")}<span>Cliente</span></button>
@@ -486,8 +495,7 @@
   }
 
   function informarVenda(it) {
-    const pend = P.pecasPendentes(S.itens, dec(), it.pid);
-    const disp = Math.max(0, it.qtd - pend);
+    const disp = disponivel(it);
     if (!disp) return toast("Todas as peças deste item já foram informadas e esperam aprovação.", "erro");
     const fotos = [];
     abrirModal({
@@ -567,6 +575,8 @@
           <div class="rv-ped-topo"><span class="tipo t-${esc(it.tipo)}">${esc(P.TIPOS[it.tipo] || it.tipo)}</span><span class="rv-estado e-${e}">${esc(ROTULO[e] || e)}</span></div>
           <b>${esc(descricao(it))}</b>
           <small>${esc(dataHora(it.criadoEm))}${it.obs ? " · “" + esc(it.obs) + "”" : ""}${it.texto && it.itens && it.itens.length ? " · “" + esc(it.texto) + "”" : ""}</small>
+          ${it.tipo === "venda" && (e === "recusado" || e === "cancelado") ? `<p class="rv-retorno">${ico("sync")}<span><b>Não vendido:</b> ${fmtInt.format(it.qtd)} peça(s) ${e === "recusado" ? "retornou(aram)" : "voltou(aram)"} para a maleta${e === "recusado" && dd && dd.em ? " em " + esc(dataHora(dd.em)) : ""}.</span></p>` : ""}
+          ${it.tipo === "venda" && e === "aprovado" ? `<p class="rv-resposta">Venda confirmada: a peça saiu da maleta.</p>` : ""}
           ${dd && (dd.motivo || dd.nota) ? `<p class="rv-resposta">${e === "recusado" ? "Motivo: " : ""}${esc(dd.motivo || dd.nota)}</p>` : ""}
           ${fotos.length ? `<div class="ped-fotos">${fotos.map((u) => `<img src="${esc(u)}" alt="">`).join("")}</div>` : ""}
           <div class="rv-ped-rodape">${porEnviar ? `<small class="rv-por-enviar">${ico("nuvem")} por enviar</small>` : "<span></span>"}
