@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.3.0";
+  const VERSAO = "1.3.1";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -389,10 +389,10 @@
           <img class="so-escuro rv-marca" src="../icons/marca-escuro.png" alt=""><img class="so-claro rv-marca" src="../icons/marca-claro.png" alt="">
           <div class="rv-ola"><small>Maleta de</small><b id="rv-nome"></b></div>
           <button class="sync-pill" id="rv-sync"></button>
-          <button class="btn-ico" id="rv-menu" title="Opções">${ico("config")}</button>
         </header>
         <main class="rv-conteudo" id="rv-conteudo"></main>
-        <nav class="rv-nav vidro" aria-label="Secções">${ABAS.map(([k, t, i]) => `<button data-aba="${k}">${ico(i)}<span>${t}</span></button>`).join("")}</nav>`;
+        <nav class="rv-nav vidro" aria-label="Secções">${ABAS.map(([k, t, i]) => `<button data-aba="${k}">${ico(i)}<span>${t}</span></button>`).join("")}
+          <button id="rv-menu" title="Opções">${ico("config")}<span>Opções</span></button></nav>`;
       $("#rv-sync").onclick = () => sincronizar(true);
       $("#rv-menu").onclick = abrirMenu;
       $$("[data-aba]").forEach((b) => b.onclick = () => irPara(b.dataset.aba));
