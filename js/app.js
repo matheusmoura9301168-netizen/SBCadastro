@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.14.1";
+  const VERSAO = "2.15.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -2793,6 +2793,8 @@
           <div class="linha-acoes"><button class="btn" id="c-compartilhado">${ico("pessoas")}<span>Usar dados compartilhados…</span></button></div>`}
         </div>
 
+        <div class="cartao vidro" id="c-portal">${htmlConexaoRevenda()}</div>
+
         <div class="cartao vidro">
           <h3>Dados e cópias de segurança</h3>
           <p class="ajuda">${fmtInt.format(E.calc.size)} produtos neste PC. Exporte uma cópia de vez em quando, além dos backups do Drive.</p>
@@ -2809,6 +2811,83 @@
         </div>
       </div>`;
     ligarConfig();
+  }
+
+  /* ---------- Configurações: estado dos arquivos do app da revenda ---------- */
+  const VerifPortal = { res: {}, em: 0, aVerificar: false };
+
+  function htmlConexaoRevenda() {
+    const lista = [...E.revendedores.values()].filter((r) => !r.excluido && (gmailValido(r.gmail) || r.portal))
+      .sort((a, b) => colator.compare(a.nome, b.nome));
+    const linha = (ok, txt) => `<span class="pc-${ok === null ? "neutro" : ok ? "ok" : "mal"}">${ico(ok === null ? "sync" : ok ? "check" : "alerta")}${txt}</span>`;
+    const comp = Drive.compartilhado();
+    return `<h3>App da revenda · conexão com o Drive</h3>
+      <p class="ajuda">Os 2 arquivos de cada revendedora (Maleta e Pedidos), com quem estão compartilhados e quando o app dela esteve ligado pela última vez.
+        <b>Verificar agora</b> confirma no Drive.</p>
+      ${comp ? `<div class="aviso">${ico("alerta")}<span>Este PC usa os dados compartilhados de outra conta: os arquivos das revendedoras são criados e compartilhados só no PC da conta dona.</span></div>` : ""}
+      ${lista.length ? `<div class="tabela-box"><table class="tabela portal-con">
+        <thead><tr><th>Revendedora</th><th>Arquivo da maleta</th><th>Arquivo de pedidos</th><th>App dela</th></tr></thead>
+        <tbody>${lista.map((r) => {
+          const pt = r.portal || {}, v = VerifPortal.res[r.id] || {}, erro = (Portal.meta.erros || {})[r.id];
+          const ped = E.pedidos.get(r.id), doc = ped && ped.doc;
+          const gm = gmailValido(r.gmail) ? r.gmail.trim().toLowerCase() : "";
+          const partilhado = pt.perms && pt.gmail === gm;
+          const mal = !pt.maletaId ? linha(false, "ainda não criado — sincronize")
+            : v.maleta === false ? linha(false, "não encontrado no Drive")
+            : v.maleta ? linha(v.maleta.leitor, v.maleta.leitor ? `compartilhado (leitura) · publicado ${esc(quando(v.maleta.mod))}` : "sem permissão para o Gmail dela")
+            : linha(partilhado ? true : false, partilhado ? `compartilhado ${esc(quando(pt.compartilhadoEm))}` : "por compartilhar — sincronize");
+          const pd = !pt.pedidosId ? linha(false, "ainda não criado — sincronize")
+            : v.pedidos === false ? linha(false, "não encontrado no Drive")
+            : v.pedidos ? linha(v.pedidos.escritor, v.pedidos.escritor ? "compartilhado (edição)" : "sem permissão de edição para o Gmail dela")
+            : linha(partilhado ? true : false, partilhado ? "compartilhado (edição)" : "por compartilhar — sincronize");
+          const visto = doc && doc.atualizadoEm && doc.revendedor ? doc.atualizadoEm : 0;
+          const app = !gm ? linha(false, "sem Gmail no cadastro")
+            : v.pedidos && v.pedidos.porEla ? linha(true, `ligado · ${esc(quando(v.pedidos.modEla))}`)
+            : visto ? linha(true, `ligado · ${esc(quando(visto))}${doc.app_versao ? ` · v${esc(doc.app_versao)}` : ""}`)
+            : linha(null, "ainda não abriu o app");
+          return `<tr><td><b>${esc(r.nome)}</b><br><small>${esc(gm || "—")}</small></td><td>${mal}</td><td>${pd}</td><td>${app}</td></tr>
+            ${erro ? `<tr class="portal-erro"><td colspan="4"><div class="aviso">${ico("alerta")}<span>${esc(erro)}</span></div></td></tr>` : ""}`;
+        }).join("")}</tbody></table></div>`
+        : `<p class="nada">Nenhuma revendedora com Gmail. Edite um revendedor e preencha <b>Gmail para o app da revenda</b>.</p>`}
+      <div class="linha-acoes">
+        <button class="btn" id="c-portal-ver" ${lista.length && Drive.temToken() && !comp ? "" : "disabled"}>${ico("sync")}<span>${VerifPortal.aVerificar ? "A verificar…" : "Verificar agora"}</span></button>
+        <small class="ajuda">${VerifPortal.em ? `Verificado ${esc(quando(VerifPortal.em))}` : Drive.temToken() ? "" : "Ligue o Google Drive para verificar."}</small>
+      </div>`;
+  }
+
+  async function verificarConexoesRevenda() {
+    if (VerifPortal.aVerificar) return;
+    VerifPortal.aVerificar = true; redesenharPortalCfg();
+    const campos = "id,trashed,modifiedTime,permissions(emailAddress,role),lastModifyingUser(emailAddress)";
+    try {
+      await Drive.conectar(true);
+      for (const r of E.revendedores.values()) {
+        if (r.excluido || !r.portal) continue;
+        const pt = r.portal, gm = gmailValido(r.gmail) ? r.gmail.trim().toLowerCase() : "", res = {};
+        const papel = (f) => ((f.permissions || []).find((p) => (p.emailAddress || "").toLowerCase() === gm) || {}).role || "";
+        if (pt.maletaId) {
+          const m = await Drive.metaArquivo(pt.maletaId, campos);
+          res.maleta = !m || m.trashed ? false : { leitor: !!papel(m), mod: Date.parse(m.modifiedTime) };
+        }
+        if (pt.pedidosId) {
+          const p = await Drive.metaArquivo(pt.pedidosId, campos);
+          const quem = ((p && p.lastModifyingUser && p.lastModifyingUser.emailAddress) || "").toLowerCase();
+          res.pedidos = !p || p.trashed ? false
+            : { escritor: ["writer", "owner"].includes(papel(p)), porEla: !!gm && quem === gm, modEla: Date.parse(p.modifiedTime) };
+        }
+        VerifPortal.res[r.id] = res;
+      }
+      VerifPortal.em = agora();
+    } catch (err) { toast(err.message || String(err), "erro"); }
+    finally { VerifPortal.aVerificar = false; redesenharPortalCfg(); }
+  }
+
+  function redesenharPortalCfg() {
+    const box = $("#c-portal");
+    if (!box) return;
+    box.innerHTML = htmlConexaoRevenda();
+    const b = $("#c-portal-ver", box);
+    if (b) b.onclick = verificarConexoesRevenda;
   }
 
   function ligarConfig() {
@@ -2832,6 +2911,7 @@
       else toast("Padrão guardado", "ok");
     }));
     $("#c-aplicar-padroes", v).onclick = aplicarPadroesExistentes;
+    redesenharPortalCfg();
     $$("#c-tema button", v).forEach((b) => b.onclick = () => { definirTema(b.dataset.tema); desenharConfig(); });
     $("#c-leve", v).onchange = (e) => { E.prefs.modoLeve = e.target.checked; salvarPrefs(); document.documentElement.classList.toggle("leve", E.prefs.modoLeve); };
     $$("[data-rm]", v).forEach((b) => b.onclick = async () => {

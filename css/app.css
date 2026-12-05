@@ -845,3 +845,13 @@ a.tel { color: inherit; }
 .ac-vendas { max-height: 22vh; overflow: auto; }
 .ac-resumo { margin: 12px 0; }
 @media (max-width: 720px) { .ac-passos li span { display: none; } .ac-passos li.atual span { display: inline; } }
+
+/* configurações: conexão do app da revenda */
+.portal-con td { vertical-align: top; font-size: 12.5px; }
+.portal-con td > span { display: inline-flex; gap: 6px; align-items: flex-start; }
+.portal-con svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
+.portal-con .pc-ok svg { color: #5f9f80; }
+.portal-con .pc-mal { color: var(--perigo); }
+.portal-con .pc-neutro { color: var(--texto-3); }
+.portal-con small { color: var(--texto-3); }
+.portal-con .portal-erro td { padding-top: 0; }

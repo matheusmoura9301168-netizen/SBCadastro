@@ -139,3 +139,11 @@ body.rv { overflow: auto; min-height: 100%; }
 .rv-ficha { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 12px 0 0; font-size: 14px; }
 .rv-ficha dt { color: var(--texto-2); }
 .rv-ficha dd { margin: 0; }
+.rv-cons { display: flex; flex-direction: column; gap: 8px; }
+.rv-con { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--campo); border: 1px solid var(--campo-borda); }
+.rv-con svg { width: 18px; height: 18px; flex: none; margin-top: 2px; color: var(--texto-3); }
+.rv-con div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rv-con span { font-size: 12.5px; color: var(--texto-2); overflow-wrap: anywhere; }
+.rv-con.ok svg { color: #5f9f80; }
+.rv-con.mal { border-color: color-mix(in srgb, var(--perigo) 45%, transparent); }
+.rv-con.mal svg { color: var(--perigo); }

@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.2.1";
+  const VERSAO = "1.3.0";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -236,8 +236,10 @@
         S.pedidosMod = pm.modifiedTime;
       }
       const podados = P.podar(itens, dec(), agora());
-      if (S.sujo || contaItens(podados) !== contaItens(itens)) {
-        const doc = { app: P.APP_PEDIDOS, formato: P.FORMATO, revendedorId: S.maleta.revendedor.id, revendedor: nome(), atualizadoEm: agora(), itens: podados };
+      const sinal = agora() - (S.enviadoEm || 0) > 12 * 3600e3;   // a loja vê quando o app esteve ligado
+      if (S.sujo || sinal || contaItens(podados) !== contaItens(itens)) {
+        const doc = { app: P.APP_PEDIDOS, formato: P.FORMATO, revendedorId: S.maleta.revendedor.id, revendedor: nome(), atualizadoEm: agora(),
+          app_versao: VERSAO, conta: S.conta || "", itens: podados };
         S.pedidosMod = await Drive.atualizarJson(S.pedidosId, JSON.stringify(doc));
         S.enviadoEm = agora();
       }
@@ -339,7 +341,7 @@
         return desenhar();
       }
       const mesma = S.maleta && S.maleta.revendedor && S.maleta.revendedor.id === mal.doc.revendedor.id;
-      Object.assign(S, { maletaId: mal.id, pedidosId: ped.id, maleta: mal.doc, maletaMod: "", pedidosMod: "",
+      Object.assign(S, { maletaId: mal.id, pedidosId: ped.id, maleta: mal.doc, maletaMod: "", pedidosMod: "", enviadoEm: 0,
         itens: P.fundirPedidos(mesma ? S.itens : [], ped.doc.itens) });
       U.parcial = {}; U.erro = ""; U.aba = "maleta";
       await salvar();
@@ -736,6 +738,7 @@
         <button class="btn" data-m="sync">${ico("sync")}<span>Atualizar agora</span></button>
         <button class="btn" data-m="tema">${ico(tema === "claro" ? "lua" : "sol")}<span>${tema === "claro" ? "Tema escuro" : "Tema claro"}</span></button>
         <button class="btn" data-m="ajuda">${ico("ajuda")}<span>Como funciona</span></button>
+        <button class="btn" data-m="conexao">${ico("nuvem-ok")}<span>Conexão com o Drive</span></button>
         <button class="btn" data-m="arquivos">${ico("maleta")}<span>Escolher os arquivos de novo</span></button>
         <button class="btn perigo" data-m="sair">${ico("sair")}<span>Sair desta conta</span></button>
         <p class="ajuda">SB Joias Revenda ${VERSAO}</p></div>`,
@@ -744,9 +747,49 @@
         $("[data-m=tema]", el).onclick = () => { definirTema(tema === "claro" ? "escuro" : "claro"); fecharModal(); };
         $("[data-m=ajuda]", el).onclick = abrirAjuda;
         $("[data-m=arquivos]", el).onclick = () => { fecharModal(); escolherArquivos(); };
+        $("[data-m=conexao]", el).onclick = verConexao;
         $("[data-m=sair]", el).onclick = sair;
       },
     });
+  }
+
+  /** Testa os 2 arquivos no Drive: a maleta (só leitura) e os pedidos (leitura e escrita). */
+  function verConexao() {
+    const linha = (ok, titulo, txt) => `<div class="rv-con ${ok === null ? "" : ok ? "ok" : "mal"}">${ico(ok === null ? "sync" : ok ? "check" : "alerta")}<div><b>${titulo}</b><span>${txt}</span></div></div>`;
+    const corpo = (l) => `<div class="rv-cons">${l.join("")}</div>
+      <p class="ajuda">Última atualização: ${esc(quando(S.ultima))}${S.sujo ? " · há pedidos por enviar" : ""} · app ${VERSAO}</p>`;
+    const el = abrirModal({ titulo: "Conexão com o Drive", icone: "nuvem-ok",
+      corpoHtml: `<div id="rv-con-corpo">${corpo([linha(null, "A verificar…", "Aguarde um momento.")])}</div>`,
+      botoes: [{ texto: "Fechar", classe: "fantasma" }, { texto: "Verificar de novo", classe: "ouro", acao: () => { testar(); return false; } }] });
+    async function testar() {
+      const box = $("#rv-con-corpo", el);
+      if (!box) return;
+      box.innerHTML = corpo([linha(null, "A verificar…", "Aguarde um momento.")]);
+      const l = [];
+      try {
+        if (!navigator.onLine) throw new Error("Sem internet neste aparelho.");
+        await Drive.conectar(false);
+        l.push(linha(true, "Conta Google", esc(S.conta || await Drive.contaAtual() || "ligada")));
+        const campos = "id,name,modifiedTime,trashed,capabilities(canEdit)";
+        if (!S.maletaId) l.push(linha(false, "Arquivo da maleta", "Ainda não foi escolhido. Toque em Abrir minha maleta."));
+        else {
+          const m = await Drive.metaArquivo(S.maletaId, campos);
+          l.push(!m || m.trashed ? linha(false, "Arquivo da maleta", "Sem acesso. Peça à loja para confirmar o seu Gmail e escolha os arquivos de novo.")
+            : linha(true, "Arquivo da maleta", `${esc(m.name)}<br>Pode ler · atualizado pela loja ${esc(quando(Date.parse(m.modifiedTime)))}`));
+        }
+        if (!S.pedidosId) l.push(linha(false, "Arquivo de pedidos", "Ainda não foi escolhido. Toque em Abrir minha maleta."));
+        else {
+          const p = await Drive.metaArquivo(S.pedidosId, campos);
+          l.push(!p || p.trashed ? linha(false, "Arquivo de pedidos", "Sem acesso. Peça à loja para confirmar o seu Gmail e escolha os arquivos de novo.")
+            : p.capabilities && p.capabilities.canEdit === false ? linha(false, "Arquivo de pedidos", `${esc(p.name)}<br>Pode ler, mas <b>não pode escrever</b>: a loja precisa de dar permissão de edição.`)
+            : linha(true, "Arquivo de pedidos", `${esc(p.name)}<br>Pode ler e escrever · último envio ${esc(quando(S.enviadoEm))}`));
+        }
+      } catch (err) {
+        l.push(linha(false, err.precisaLogin ? "Sessão Google expirada" : "Sem ligação", esc(err.precisaLogin ? "Toque em Atualizar agora para entrar de novo." : err.message || String(err))));
+      }
+      if ($("#rv-con-corpo", el)) $("#rv-con-corpo", el).innerHTML = corpo(l);
+    }
+    testar();
   }
 
   function abrirAjuda() {
