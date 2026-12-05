@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.0.0";
+  const VERSAO = "1.0.1";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -533,7 +533,7 @@
 
   /** WhatsApp: com foto (partilha do telemóvel) ou, se não der, só o texto com o link da foto. */
   async function enviarCliente(it) {
-    const texto = `✨ *${it.nome}*\n${it.codigo ? "Código: " + it.codigo + "\n" : ""}Preço: *${eur(it.preco)}*\n\nSB Joias · Semi Joias`;
+    const texto = `Nome: *${it.nome}*\n${it.codigo ? "Código: " + it.codigo + "\n" : ""}Preço: *${eur(it.preco)}*`;
     const foto = it.fotos && it.fotos[0];
     if (foto && navigator.canShare) {
       toast("A preparar a foto…");
