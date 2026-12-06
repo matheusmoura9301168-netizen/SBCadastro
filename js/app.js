@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.16.0";
+  const VERSAO = "2.16.1";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1798,7 +1798,8 @@
     const itens = itensMaleta(r).sort((a, b) => colator.compare(nomeP(a), nomeP(b)));
     const contado = new Map();        // id → peças contadas na maleta (vazio = ainda não contado)
     const resol = new Map();          // id → { vend, dev } das peças em falta
-    let passo = 1;
+    let passo = 1, busca1 = "";       // busca1: pesquisa da etapa 1 (código ou nome)
+    const chaveBusca = (x) => semAcento(x.p ? [x.p.codigo, x.p.codigo_fabri, x.p.codigo_red, x.p.nome, x.p.tipo].join(" ") : "");
 
     const falta = (x) => Math.max(0, x.q - (contado.has(x.id) ? contado.get(x.id) : x.q));
     const comFalta = () => itens.filter((x) => falta(x) > 0);
@@ -1830,13 +1831,15 @@
       return `${passos}
         <p class="ajuda">Com a maleta à sua frente, conte as peças de cada produto e escreva quantas estão lá. <b>Tudo confere</b> preenche com o que o sistema espera.
           As vendas já registadas desde o último acerto aparecem em baixo para conferir também.</p>
+        <label class="busca vidro ac-busca">${ico("busca")}<input id="ac-busca" type="search" placeholder="Pesquisar código ou nome do produto…  (Enter vai para a contagem)" autocomplete="off" spellcheck="false" value="${esc(busca1)}"></label>
         <div class="linha-acoes ac-acoes"><button class="btn pequeno" data-ac="tudo">${ico("check")}<span>Tudo confere</span></button>
           <button class="btn fantasma pequeno" data-ac="limpar">Limpar contagem</button><small id="ac-cont"></small></div>
         ${itens.length ? `<div class="tabela-box ac-tabela"><table class="tabela">
           <thead><tr><th>Código</th><th>Produto</th><th class="c">No sistema</th><th class="c">Contadas</th><th class="c">Diferença</th></tr></thead>
-          <tbody>${itens.map((x) => `<tr data-id="${esc(x.id)}"><td class="cod">${esc(codP(x))}</td><td>${esc(nomeP(x))}</td><td class="c"><b>${fmtInt.format(x.q)}</b></td>
+          <tbody>${itens.map((x) => `<tr data-id="${esc(x.id)}" data-busca="${esc(chaveBusca(x))}"><td class="cod">${esc(codP(x))}</td><td>${esc(nomeP(x))}</td><td class="c"><b>${fmtInt.format(x.q)}</b></td>
             <td class="c"><input class="campo ac-qtd" inputmode="numeric" placeholder="?" value="${contado.has(x.id) ? contado.get(x.id) : ""}" aria-label="Peças contadas"></td>
-            <td class="c ac-dif"></td></tr>`).join("")}</tbody></table></div>`
+            <td class="c ac-dif"></td></tr>`).join("")}</tbody></table></div>
+          <p class="nada" id="ac-nada" hidden>Nenhum produto da maleta com essa pesquisa.</p>`
           : `<p class="nada">A maleta está vazia.</p>`}
         <h4 class="ac-sub">Vendas já registadas neste período <small>${fmtInt.format(a.pecas)} peça(s) · ${eur(a.vendido)}</small></h4>
         ${a.vendas.length ? `<div class="historico ac-vendas">${a.vendas.map((m) => `<div><span class="tipo t-venda">Vendido</span>
@@ -1899,6 +1902,17 @@
       });
     }
 
+    function filtrar1() {
+      const termos = semAcento(busca1).split(/\s+/).filter(Boolean);
+      let n = 0;
+      $$("#ac-corpo tr[data-id]", el).forEach((tr) => {
+        const ok = !termos.length || termos.every((t) => tr.dataset.busca.includes(t));
+        tr.hidden = !ok; if (ok) n++;
+      });
+      const nada = $("#ac-nada", el);
+      if (nada) nada.hidden = n > 0;
+    }
+
     function atualizar1() {
       $$("#ac-corpo tr[data-id]", el).forEach((tr) => {
         const x = itens.find((i) => i.id === tr.dataset.id), v = $(".ac-qtd", tr).value.trim();
@@ -1918,7 +1932,21 @@
       const { a } = passo === 3 ? simular() : { a: null };
       bSeg.textContent = passo < 3 ? "Seguinte" : a && a.vendas.length ? "Confirmar acerto pago" : "Concluir conferência";
       if (passo === 1) {
-        c.oninput = atualizar1;
+        c.oninput = (e) => { if (e.target.id === "ac-busca") { busca1 = e.target.value; filtrar1(); } else atualizar1(); };
+        // Enter: na pesquisa vai para a contagem do 1.º produto encontrado; numa contagem, vai para a seguinte
+        // (nunca avança de etapa sem querer)
+        c.onkeydown = (e) => {
+          if (e.key !== "Enter") return;
+          const visiveis = $$("tr[data-id]:not([hidden]) .ac-qtd", c);
+          if (e.target.id === "ac-busca") { e.preventDefault(); e.stopPropagation(); if (visiveis[0]) { visiveis[0].focus(); visiveis[0].select(); } return; }
+          if (e.target.classList.contains("ac-qtd")) {
+            e.preventDefault(); e.stopPropagation();
+            const i = visiveis.indexOf(e.target);
+            if (visiveis[i + 1]) { visiveis[i + 1].focus(); visiveis[i + 1].select(); }
+            else { const b = $("#ac-busca", c); if (b && b.value) { b.focus(); b.select(); } }
+          }
+        };
+        filtrar1();
         $$("[data-ac]", c).forEach((b) => b.onclick = () => {
           itens.forEach((x) => { if (b.dataset.ac === "tudo") contado.set(x.id, x.q); else contado.delete(x.id); });
           desenhar();
@@ -1926,6 +1954,7 @@
         atualizar1();
       } else if (passo === 2) { c.oninput = ler2; ler2(); }
       else c.oninput = null;
+      if (passo !== 1) c.onkeydown = null;
       $("#ac-corpo", el).scrollIntoView({ block: "start" });
     }
 

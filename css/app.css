@@ -871,3 +871,4 @@ a.tel { color: inherit; }
 .hv-aberto { background: color-mix(in srgb, #f0a43a 18%, transparent); color: #c98420; }
 .hv-o-app { background: color-mix(in srgb, #5f9f80 18%, transparent); }
 .hv-o-fechamento { background: var(--ouro-fundo); }
+.ac-busca { margin: 8px 0 0; }
