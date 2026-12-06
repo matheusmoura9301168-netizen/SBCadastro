@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.16.1";
+  const VERSAO = "2.16.2";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1823,14 +1823,24 @@
       return { rev, ops, emAberto, a: M.acerto(movs, rev, gastosDe) };
     }
 
-    const passos = `<ol class="ac-passos">${["Conferência da loja", "Conferência com o revendedor", "Fechamento"].map((t, i) =>
+    /** Caixa "o que esta etapa faz", no topo de cada etapa. */
+    const explica = (titulo, fazer, faz, nota) => `<div class="ac-explica">
+        <b class="ac-explica-tit">${titulo}</b>
+        <p><span class="ac-rot">O que fazer</span>${fazer}</p>
+        <p><span class="ac-rot">O que esta etapa faz</span>${faz}</p>
+        ${nota ? `<p class="ac-nota">${nota}</p>` : ""}</div>`;
+    const passos = `<ol class="ac-passos">${["Conferência da loja", "Conferência com a revendedora", "Fechamento"].map((t, i) =>
       `<li class="${i + 1 === passo ? "atual" : i + 1 < passo ? "feito" : ""}"><b>${i + 1}</b><span>${t}</span></li>`).join("")}</ol>`;
 
     function htmlPasso1() {
       const a = M.acerto([...E.movimentos.values()], E.revendedores.get(revId), gastosDe);
       return `${passos}
-        <p class="ajuda">Com a maleta à sua frente, conte as peças de cada produto e escreva quantas estão lá. <b>Tudo confere</b> preenche com o que o sistema espera.
-          As vendas já registadas desde o último acerto aparecem em baixo para conferir também.</p>
+        ${explica("Etapa 1 de 3 · Conferência da loja",
+          `Com a maleta de <b>${esc(r.nome)}</b> à sua frente, procure cada produto (pela pesquisa ou na lista) e escreva em <b>Contadas</b> quantas peças estão lá.
+            Se estiver tudo certo, use <b>Tudo confere</b>.`,
+          `Compara a sua contagem com o que o sistema diz que está na maleta e mostra a <b>diferença</b> de cada produto
+            (a vermelho = faltam peças). Embaixo, mostra as <b>vendas já registadas</b> desde o último fechamento, para conferir também.`,
+          `Nada é gravado nesta etapa. As peças que faltarem vão para a etapa 2.`)}
         <label class="busca vidro ac-busca">${ico("busca")}<input id="ac-busca" type="search" placeholder="Pesquisar código ou nome do produto…  (Enter vai para a contagem)" autocomplete="off" spellcheck="false" value="${esc(busca1)}"></label>
         <div class="linha-acoes ac-acoes"><button class="btn pequeno" data-ac="tudo">${ico("check")}<span>Tudo confere</span></button>
           <button class="btn fantasma pequeno" data-ac="limpar">Limpar contagem</button><small id="ac-cont"></small></div>
@@ -1851,8 +1861,12 @@
       const l = comFalta();
       const extra = itens.filter((x) => contado.has(x.id) && contado.get(x.id) > x.q);
       return `${passos}
-        ${l.length ? `<p class="ajuda">Faltam peças na maleta. Com ${esc(r.nome)}, confira cada uma e diga o que aconteceu.
-            As peças que não forem marcadas como vendidas nem devolvidas <b>continuam na maleta</b> para resolver depois.</p>
+        ${explica("Etapa 2 de 3 · Conferência com a revendedora",
+          `Junto com <b>${esc(r.nome)}</b>, veja cada peça que falta e escreva quantas foram <b>Vendidas</b> e quantas <b>Já foram devolvidas à loja</b>.`,
+          `<b>Vendidas</b> entram no acerto como vendas, com o preço de venda atual. <b>Já devolvidas</b> voltam ao estoque geral da loja.
+            O resto fica <b>em aberto</b>: continua na maleta para resolver num próximo fechamento.`,
+          `Nada é gravado ainda: só quando confirmar na etapa 3.`)}
+        ${l.length ? `
           <div class="tabela-box ac-tabela"><table class="tabela">
           <thead><tr><th>Produto</th><th class="c">Faltam</th><th class="c">Vendidas</th><th class="c">Já devolvidas à loja</th><th class="c">Em aberto</th></tr></thead>
           <tbody>${l.map((x) => { const f = falta(x), d = resol.get(x.id) || { vend: f, dev: 0 };
@@ -1861,7 +1875,7 @@
               <td class="c"><input class="campo ac-vend" inputmode="numeric" value="${d.vend}" aria-label="Vendidas"></td>
               <td class="c"><input class="campo ac-dev" inputmode="numeric" value="${d.dev}" aria-label="Já devolvidas"></td>
               <td class="c ac-aberto"></td></tr>`; }).join("")}</tbody></table></div>`
-          : `<div class="aviso info">${ico("check")}<span><b>Nada em falta.</b> Todas as peças da maleta foram encontradas. Pode seguir para o fechamento.</span></div>`}
+          : `<div class="aviso info">${ico("check")}<span><b>Nada em falta.</b> Todas as peças da maleta foram encontradas. Clique em <b>Seguinte</b> para ir ao fechamento.</span></div>`}
         ${extra.length ? `<div class="aviso">${ico("alerta")}<span>Há peças <b>a mais</b> na contagem (${extra.map((x) => esc(nomeP(x))).join(", ")}). Confira se vieram de outra maleta ou se o estoque precisa de correção; o acerto não muda por isso.</span></div>` : ""}`;
     }
 
@@ -1869,6 +1883,12 @@
       const { a, ops, emAberto } = simular();
       const novasV = ops.filter((o) => o.mov.tipo === "venda"), devs = ops.filter((o) => o.mov.tipo === "devolucao");
       return `${passos}
+        ${explica("Etapa 3 de 3 · Fechamento",
+          a.vendas.length ? `Confira os valores abaixo. <b>Depois de receber o dinheiro</b>, clique em <b>Confirmar acerto pago</b>.`
+            : `Não há vendas para acertar. Clique em <b>Concluir conferência</b> para registar a conferência da maleta.`,
+          `Ao confirmar: regista as vendas e devoluções da etapa 2, <b>fecha todas as vendas do período</b> (deixam de poder ser desfeitas)
+            e grava o acerto no histórico. As peças que sobram continuam na maleta da revendedora, e o próximo período começa do zero.`,
+          `Pode clicar em <b>Voltar</b> para corrigir as etapas anteriores. Fechar a janela agora não grava nada.`)}
         ${a.vendas.length ? `<div class="acerto">
             <div><small>Vendido</small><b>${eur(a.vendido)}</b><span>${fmtInt.format(a.pecas)} peça(s)</span></div>
             <div><small>Gastos das peças</small><b>${eur(a.gastos)}</b><span>custo, IVA, frete…</span></div>
@@ -1883,7 +1903,7 @@
           ${emAberto ? `<li class="neg">${fmtInt.format(emAberto)} peça(s) em falta continuam na maleta, em aberto.</li>` : ""}
         </ul>
         ${a.semLucro.length ? `<div class="aviso">${ico("alerta")}<span>${a.semLucro.length} venda(s) sem lucro neste acerto: o revendedor não recebe nada por ${a.semLucro.length === 1 ? "ela" : "elas"}.</span></div>` : ""}
-        <p class="ajuda">Confirme só depois de receber o valor. O acerto fica no histórico e fecha estas vendas.</p>`;
+`;
     }
 
     const el = abrirModal({ titulo: `Acerto · ${r.nome}`, icone: "check", largo: true, corpoHtml: `<div id="ac-corpo"></div>`,
