@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.17.0";
+  const VERSAO = "2.17.1";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -2400,6 +2400,32 @@
       return this.emCurso;
     },
 
+    /**
+     * Vigia rápida (a cada 30 s com o app aberto): só pergunta ao Drive a data de cada arquivo de pedidos.
+     * Se a revendedora mudou alguma coisa, sincroniza logo — os pedidos aparecem sem esperar pela sincronização geral.
+     */
+    vistos: {},
+    async vigiar() {
+      if (this.emCurso || this.vigiando || Sync.emCurso || !Drive.configurado() || !Drive.temToken() || !navigator.onLine || document.visibilityState !== "visible") return;
+      const revs = revVivos().filter((r) => gmailValido(r.gmail) && r.portal && r.portal.pedidosId);
+      if (!revs.length) return;
+      this.vigiando = true;
+      try {
+        let mudou = false;
+        for (const r of revs) {
+          const fp = await Drive.metaArquivo(r.portal.pedidosId, "id,modifiedTime,trashed").catch(() => null);
+          if (!fp || fp.trashed || this.vistos[r.id] === fp.modifiedTime) continue;
+          this.vistos[r.id] = fp.modifiedTime;   // cada versão nova do arquivo dispara uma só vez
+          const local = E.pedidos.get(r.id);
+          if (!local || local.mod !== fp.modifiedTime) mudou = true;
+        }
+        if (mudou) {
+          try { await this.sincronizar(); if (this.meta.erro) { this.meta.erro = ""; DB.gravarMeta("portal", this.meta); } }
+          catch (err) { console.warn("app da revenda (vigia)", err); }
+        }
+      } finally { this.vigiando = false; }
+    },
+
     /** Lê o arquivo de pedidos se mudou desde a última leitura neste PC. Devolve os pedidos novos por aprovar. */
     async _lerPedidos(r, modRemoto) {
       const local = E.pedidos.get(r.id);
@@ -3749,11 +3775,12 @@
       Drive.configurar(E.prefs.clientId);
       this.definirEstado(Drive.configurado() ? (Drive.temToken() ? (this.meta.sujo ? "pendente" : "ok") : "login") : "desligado");
       setInterval(() => this.tique(), 15000);
+      setInterval(() => Portal.vigiar(), 30000);   // pedidos novos do app da revenda chegam em ~30 s
       window.addEventListener("online", () => this.tique());
       window.addEventListener("offline", () => this.definirEstado("offline"));
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden" && this.meta.sujo) this.executar(false);
-        else if (document.visibilityState === "visible") this.tique();
+        else if (document.visibilityState === "visible") { this.tique(); setTimeout(() => Portal.vigiar(), 1500); }
       });
       if (Drive.temToken()) this.executar(false);
       Drive.preparar();

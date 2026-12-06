@@ -140,6 +140,7 @@
         <h4>Aprovar os pedidos dela</h4>
         <ul>
           <li>Os pedidos aparecem no cartão <b>App da revenda</b> do revendedor, com um selo vermelho no menu <b>Revendedores</b> e no Painel.</li>
+          <li>Assim que ela toca em <b>Vendi</b>, envia fotos, pede reposição ou cancela um pedido, o app dela envia logo para o Drive (e avisa “Enviado à loja ✓”). Com o app da loja aberto, os pedidos novos aparecem em cerca de <b>30 segundos</b>. Sem internet, fica guardado no telemóvel dela e vai sozinho quando voltar a ligação.</li>
           <li><b>Venda</b> → Aprovar regista a venda como na conferência (fica “pelo app” no histórico). <b>Foto</b> → Aprovar junta as fotos ao produto. <b>Reposição</b> → escolha quantas peças enviar; saem do estoque geral para a maleta.</li>
           <li><b>Recusar</b> pede um motivo, que ela vê no app.</li>
           <li>Enquanto houver vendas dela por aprovar, o <b>acerto não pode ser fechado</b>.</li>

@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.3.1";
+  const VERSAO = "1.4.0";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -179,7 +179,7 @@
     S.sujo = true; S.versao++;
     salvar();
     desenharConteudo(); atualizarNav(); atualizarPill();
-    setTimeout(() => sincronizar(false), 300);
+    sincronizar(false, true);   // envia já para a loja
   }
 
   function cancelarPedido(id) {
@@ -190,8 +190,8 @@
       S.itens = S.itens.map((x) => (x.id === id ? Object.assign({}, x, { cancelado: true, atualizadoEm: agora() }) : x));
       S.sujo = true; S.versao++; salvar();
       desenharConteudo(); atualizarNav();
-      sincronizar(false);
-      toast("Pedido cancelado", "ok");
+      toast("Pedido cancelado · a avisar a loja…");
+      sincronizar(false, true);
     });
   }
 
@@ -205,11 +205,40 @@
   /* ---------------- sincronização com o Drive ---------------- */
   const contaItens = (l) => l.length + "|" + l.reduce((s, i) => s + ((i.fotos || []).length), 0) + "|" + l.filter((i) => i.cancelado).length;
 
-  function sincronizar(interativo) {
-    if (U.emCurso) return U.emCurso;
+  /**
+   * `aviso` = veio de uma ação dela (venda, fotos, reposição, cancelar): envia logo e diz quando a loja já recebeu.
+   * Se já houver uma sincronização a meio, corre outra logo a seguir (o que ela acabou de fazer não fica à espera).
+   * Se falhar, tenta de novo sozinho (5 s, 10 s, 20 s… até 1 min) enquanto houver pedidos por enviar.
+   */
+  function sincronizar(interativo, aviso) {
+    if (aviso) U.avisar = true;
+    if (U.emCurso) { if (S.sujo) U.denovo = true; return U.emCurso; }
     if (!S.maletaId) return Promise.resolve();
-    if (!navigator.onLine) { U.sync = "offline"; atualizarPill(); return Promise.resolve(); }
-    U.emCurso = _sincronizar(interativo).finally(() => { U.emCurso = null; atualizarPill(); });
+    if (U.renovando) { const r = U.renovando; return r.then(() => {}, () => {}).then(() => sincronizar(interativo)); }
+    clearTimeout(U.tentativa);
+    if (!navigator.onLine) {
+      U.sync = "offline"; atualizarPill();
+      if (U.avisar) { U.avisar = false; U.faltaAvisar = true; toast("Sem internet: ficou guardado no telemóvel e vai para a loja assim que voltar a ligação."); }
+      return Promise.resolve();
+    }
+    U.emCurso = _sincronizar(interativo).finally(() => {
+      U.emCurso = null; atualizarPill();
+      if (U.denovo && S.sujo) { U.denovo = false; setTimeout(() => sincronizar(false), 150); return; }
+      U.denovo = false;
+      if (!S.sujo) {
+        U.espera = 0;
+        if (U.avisar || U.faltaAvisar) { U.avisar = U.faltaAvisar = false; toast("Enviado à loja ✓", "ok"); }
+        return;
+      }
+      if (U.avisar) {
+        U.avisar = false; U.faltaAvisar = true;   // avisa quando finalmente chegar
+        toast(U.sync === "login" ? "Guardado no telemóvel. Toque em “Entrar” para enviar à loja." : "Guardado no telemóvel. Ainda não chegou à loja: vamos tentar de novo sozinhos.");
+      }
+      if (U.sync !== "login" && navigator.onLine) {
+        U.espera = Math.min((U.espera || 2500) * 2, 60000);
+        U.tentativa = setTimeout(() => { if (S.sujo) sincronizar(false); }, U.espera);
+      }
+    });
     return U.emCurso;
   }
 
@@ -526,7 +555,7 @@
         const q = Math.trunc(Number($("#v-qtd", el).value) || 0);
         if (!(q >= 1 && q <= disp)) throw new Error(`Escolha de 1 a ${disp} peça(s).`);
         adicionarPedido({ tipo: "venda", pid: it.pid, codigo: it.codigo, nome: it.nome, preco: it.preco, qtd: q, obs: $("#v-obs", el).value.trim(), fotos: fotos.slice() });
-        toast("Venda enviada para a loja aprovar", "ok");
+        toast("Venda registada · a enviar à loja…");
       } }],
       aoAbrir: (el) => {
         const inp = $("#v-qtd", el);
@@ -548,7 +577,7 @@
       botoes: [{ texto: "Cancelar", classe: "fantasma" }, { texto: "Enviar", classe: "ouro", acao: (el) => {
         if (!fotos.length) throw new Error("Escolha pelo menos 1 foto.");
         adicionarPedido({ tipo: "foto", pid: it.pid, codigo: it.codigo, nome: it.nome, fotos: fotos.slice(), obs: $("#f-obs", el).value.trim() });
-        toast("Fotos enviadas para a loja", "ok");
+        toast("Fotos registadas · a enviar à loja…");
       } }],
       aoAbrir: (el) => campoFotos(el, P.MAX_FOTOS_PEDIDO, fotos),
     });
@@ -697,7 +726,7 @@
         if (!itens.length && !txt) throw new Error("Escreva o que precisa.");
         adicionarPedido({ tipo: "reposicao", itens, texto: txt });
         U.carrinho.clear();
-        toast("Pedido de reposição enviado à loja", "ok");
+        toast("Pedido de reposição registado · a enviar à loja…");
         irPara("pedidos");
       } }],
     });
@@ -830,7 +859,10 @@
     }, 15000);
     window.addEventListener("online", () => sincronizar(false));
     window.addEventListener("offline", () => { U.sync = "offline"; atualizarPill(); });
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && agora() - (S.ultima || 0) > 30000) sincronizar(false); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") { if (S.sujo && Drive.temToken()) sincronizar(false); }   // ao sair do app, envia o que faltar
+      else if (agora() - (S.ultima || 0) > 30000 || S.sujo) sincronizar(false);
+    });
     // renova o login da Google no próximo toque, sem perguntar nada (o navegador só deixa dentro de um clique)
     let ultimaTentativa = 0;
     document.addEventListener("click", (ev) => {
@@ -839,7 +871,10 @@
       if (agora() - ultimaTentativa < 5 * 60000) return;
       ultimaTentativa = agora();
       const p = Drive.renovarSilencioso();
-      if (p) p.then(() => sincronizar(false)).catch(() => { U.sync = "login"; atualizarPill(); });
+      if (p) {
+        U.renovando = p;   // uma ação deste mesmo toque espera pelo login novo antes de enviar
+        p.then(() => { U.renovando = null; sincronizar(false); }, () => { U.renovando = null; U.sync = "login"; atualizarPill(); });
+      }
     }, true);
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
