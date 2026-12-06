@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.16.5";
+  const VERSAO = "2.17.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -58,7 +58,7 @@
     malBusca: { rev: null, txt: "" }, // filtro dos itens da maleta aberta
     relPeriodo: "mes",       // período do relatório de vendas no Painel
     relParadas: 30,          // dias para uma peça contar como parada na maleta
-    hv: { modo: "mes", mes: "", fech: "aberto", de: "", ate: "", rev: "", estado: "", origem: "", busca: "" }, // filtros do histórico de vendas
+    hv: { aba: "produtos", modo: "mes", mes: "", fech: "aberto", de: "", ate: "", rev: "", estado: "", origem: "", busca: "", tipo: "", mostrar: "", ordem: "vendidas", buscaP: "" }, // filtros do histórico de vendas
     pedidos: new Map(),      // revendedorId → { doc, mod }: pedidos enviados pelo app da revenda
   };
 
@@ -2857,8 +2857,8 @@
     return l.find((a) => a.em >= v.em) || null;
   }
 
-  function vendasFiltradas() {
-    const f = E.hv, fech = fechamentosPorRev();
+  function vendasFiltradas(f = E.hv) {
+    const fech = fechamentosPorRev();
     const termos = semAcento(f.busca).split(/\s+/).filter(Boolean);
     let de = null, ate = null, acerto = null;
     if (f.modo === "mes") { const [a, m] = f.mes.split("-").map(Number); de = new Date(a, m - 1, 1).getTime(); ate = new Date(a, m, 1).getTime(); }
@@ -2888,8 +2888,317 @@
     return out.sort((x, y) => y.m.em - x.m.em);
   }
 
+  /* ---------- LISTA PARA A FÁBRICA (por produto) ---------- */
+  const ESTADOS_FAB = [["", "—"], ["pedir", "A pedir"], ["pedido", "Pedido à fábrica"], ["recebido", "Recebido"]];
+  const itensFab = () => (E.config.fabrica && E.config.fabrica.itens) || {};
+  /** Grava a edição de uma linha da lista (fica na configuração: vai para os outros PCs). `null` apaga. */
+  async function salvarFab(chave, mud) {
+    const itens = Object.assign({}, itensFab());
+    if (mud === null) delete itens[chave];
+    else itens[chave] = Object.assign({}, itens[chave], mud, { em: agora() });
+    await salvarConfig({ fabrica: { itens } });
+  }
+
+  /** Início e fim (ms) do período escolhido; null = sem limite. */
+  function janelaHv(f) {
+    if (f.modo === "mes") { const [a, m] = f.mes.split("-").map(Number); return { de: new Date(a, m - 1, 1).getTime(), ate: new Date(a, m, 1).getTime() }; }
+    if (f.modo === "intervalo") return { de: f.de ? new Date(f.de + "T00:00").getTime() : null, ate: f.ate ? new Date(f.ate + "T00:00").getTime() + 86400000 : null };
+    if (f.modo === "fechamento" && f.fech && f.fech !== "aberto") {
+      const a = E.movimentos.get(f.fech); if (!a) return { de: null, ate: null };
+      const l = fechamentosPorRev().get(a.revendedorId) || []; const x = l.find((y) => y.id === a.id);
+      return { de: x ? x._desde : null, ate: a.em + 1 };
+    }
+    return { de: null, ate: null };
+  }
+
+  /** Mesmos filtros, mas no período anterior de igual tamanho (para comparar). null = não há comparação. */
+  function periodoAnterior(f) {
+    if (f.modo === "mes") { const [a, m] = f.mes.split("-").map(Number); return Object.assign({}, f, { mes: mesChave(new Date(a, m - 2, 1).getTime()) }); }
+    if (f.modo === "intervalo" && f.de && f.ate) {
+      const de = new Date(f.de + "T00:00"), ate = new Date(f.ate + "T00:00");
+      const dias = Math.round((ate - de) / 86400000) + 1;
+      const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const nAte = new Date(de); nAte.setDate(nAte.getDate() - 1);
+      const nDe = new Date(de); nDe.setDate(nDe.getDate() - dias);
+      return Object.assign({}, f, { de: iso(nDe), ate: iso(nAte) });
+    }
+    if (f.modo === "fechamento" && f.fech && f.fech !== "aberto") {
+      const a = E.movimentos.get(f.fech); if (!a) return null;
+      const l = fechamentosPorRev().get(a.revendedorId) || []; const i = l.findIndex((y) => y.id === a.id);
+      return i > 0 ? Object.assign({}, f, { fech: l[i - 1].id }) : null;
+    }
+    return null;
+  }
+
+  /** Uma linha por produto: o que saiu no período, o que entrou, estoque e o que a loja editou. */
+  function linhasFabrica() {
+    const f = E.hv, base = Object.assign({}, f, { busca: "", estado: "", origem: "" });
+    const fa = periodoAnterior(base);
+    const ant = new Map();
+    if (fa) for (const x of vendasFiltradas(fa)) { const k = x.m.produtoId || "c:" + (x.m.codigo || x.m.nome); ant.set(k, (ant.get(k) || 0) + (Number(x.m.qtd) || 0)); }
+    const ultima = new Map(), maletas = new Map();
+    for (const m of E.movimentos.values()) if (m.tipo === "venda" && !m.excluido && m.produtoId) ultima.set(m.produtoId, Math.max(ultima.get(m.produtoId) || 0, m.em));
+    for (const r of revVivos()) for (const [pid, q] of Object.entries(r.maleta || {})) if (q > 0) maletas.set(pid, (maletas.get(pid) || 0) + q);
+    const itens = itensFab(), jan = janelaHv(base);
+    const linhas = new Map();
+    const nova = (chave, p, m) => {
+      const ed = itens[chave] || {};
+      return { chave, p: p && !p.excluido ? p : null, ed, qtd: 0, total: 0, revs: new Set(),
+        codigo: p ? p.codigo || "" : ed.codigo || (m && m.codigo) || "", fabri: p ? p.codigo_fabri || "" : ed.codigo_fabri || "",
+        red: p ? p.codigo_red || "" : ed.codigo_red || "", nome: p ? p.nome || "" : ed.nome || (m && m.nome) || "",
+        tipo: p ? p.tipo || "" : ed.tipo || "", fotos: p ? fotosDe(p) : [] };
+    };
+    for (const x of vendasFiltradas(base)) {
+      const m = x.m, k = m.produtoId || "c:" + (m.codigo || m.nome);
+      if (!linhas.has(k)) linhas.set(k, nova(k, m.produtoId ? E.produtos.get(m.produtoId) : null, m));
+      const l = linhas.get(k); l.qtd += Number(m.qtd) || 0; l.total += Number(m.total) || 0; l.revs.add(m.revendedorId);
+    }
+    // produtos que a loja juntou à lista à mão, ou com encomenda em curso
+    for (const [k, ed] of Object.entries(itens)) {
+      if (linhas.has(k) || !(ed.manual || ed.estado)) continue;
+      const p = k.startsWith("m:") || k.startsWith("c:") ? null : E.produtos.get(k);
+      if (!p && !k.startsWith("m:") && !k.startsWith("c:")) continue;
+      if (p && p.excluido) continue;
+      linhas.set(k, nova(k, p, null));
+    }
+    // "parados": todo o catálogo com peças (estoque ou maletas) e sem vendas no período
+    for (const p of vivos()) if (!linhas.has(p.id) && ((p.quantidade || 0) > 0 || maletas.get(p.id))) linhas.set(p.id, nova(p.id, p, null));
+    const out = [];
+    for (const l of linhas.values()) {
+      const pid = l.p && l.p.id;
+      l.ant = fa ? ant.get(l.chave) || 0 : null;
+      l.estoque = l.p ? Math.max(0, Number(l.p.quantidade) || 0) : null;
+      l.maletas = pid ? maletas.get(pid) || 0 : 0;
+      l.ultima = pid ? ultima.get(pid) || 0 : 0;
+      l.entrou = (l.ed.entradas || []).filter((e) => (jan.de === null || e.em >= jan.de) && (jan.ate === null || e.em < jan.ate)).reduce((s, e) => s + (Number(e.qtd) || 0), 0);
+      l.sugestao = l.qtd;
+      l.pedir = l.ed.pedir !== undefined && l.ed.pedir !== "" ? Number(l.ed.pedir) : l.sugestao;
+      l.desemp = l.qtd === 0 ? "parado" : l.ant === null ? "" : l.ant === 0 ? "novo" : l.qtd > l.ant ? "alta" : l.qtd < l.ant ? "queda" : "estavel";
+      out.push(l);
+    }
+    return out;
+  }
+
+  const ROT_DESEMP = { alta: "▲ Em alta", queda: "▼ Em queda", estavel: "= Estável", novo: "★ Novo", parado: "Parado" };
+
+  function filtrarFabrica(todas) {
+    const f = E.hv, termos = semAcento(f.buscaP).split(/\s+/).filter(Boolean);
+    const out = todas.filter((l) => {
+      if (f.mostrar === "ocultos") { if (!l.ed.oculto) return false; }
+      else if (l.ed.oculto) return false;
+      if (!f.mostrar && !l.qtd && !l.ed.manual && !l.ed.estado) return false;
+      if (f.mostrar === "vendidos" && !l.qtd) return false;
+      if (f.mostrar === "parados" && l.qtd) return false;
+      if ((f.mostrar === "pedir" || f.mostrar === "pedido" || f.mostrar === "recebido") && l.ed.estado !== f.mostrar) return false;
+      if (f.tipo && l.tipo !== f.tipo) return false;
+      if (termos.length) { const t = semAcento([l.codigo, l.fabri, l.red, l.nome, l.tipo, l.ed.nota].join(" ")); if (!termos.every((x) => t.includes(x))) return false; }
+      return true;
+    });
+    const tend = (l) => (l.ant === null ? 0 : l.qtd - l.ant);
+    const ord = {
+      vendidas: (a, b) => b.qtd - a.qtd || b.total - a.total || colator.compare(a.nome, b.nome),
+      menos: (a, b) => a.qtd - b.qtd || (a.ultima || 0) - (b.ultima || 0) || colator.compare(a.nome, b.nome),
+      tendencia: (a, b) => tend(b) - tend(a) || b.qtd - a.qtd,
+      pedir: (a, b) => b.pedir - a.pedir || b.qtd - a.qtd,
+      nome: (a, b) => colator.compare(a.nome, b.nome),
+      codigo: (a, b) => colator.compare(a.codigo || "~", b.codigo || "~"),
+      tipo: (a, b) => colator.compare(a.tipo, b.tipo) || b.qtd - a.qtd,
+    }[f.ordem] || ((a, b) => b.qtd - a.qtd);
+    return out.sort(ord);
+  }
+
+  function htmlListaFabrica(linhas, todas) {
+    const f = E.hv, eur = (n) => esc(C.formatarEuro(n || 0));
+    const pecas = linhas.reduce((s, l) => s + l.qtd, 0), entrou = linhas.reduce((s, l) => s + l.entrou, 0);
+    const aPedir = linhas.filter((l) => l.ed.estado !== "pedido" && l.ed.estado !== "recebido").reduce((s, l) => s + Math.max(0, l.pedir || 0), 0);
+    const parados = todas.filter((l) => !l.qtd && !l.ed.oculto && (!f.tipo || l.tipo === f.tipo)).length;
+    const tipos = [...new Set([...E.config.categorias || [], ...todas.map((l) => l.tipo)].filter(Boolean))].sort(colator.compare);
+    const kpi = (rot, val, sub, icone, extra = "") => `<div class="kpi vidro ${extra}">${ico(icone)}<small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
+    const tendTxt = (l) => (l.ant === null ? "" : `<small class="fab-ant">antes ${fmtInt.format(l.ant)}</small>`);
+    const codigos = (l) => `<span class="fab-cods">${l.codigo ? `<span title="Código interno">Int. <b>${esc(l.codigo)}</b></span>` : ""}${l.fabri ? `<span title="Código do fabricante">Fabr. <b>${esc(l.fabri)}</b></span>` : ""}${l.red ? `<span title="Código RED">RED <b>${esc(l.red)}</b></span>` : ""}${!l.codigo && !l.fabri && !l.red ? `<span class="fraco">sem código</span>` : ""}</span>`;
+    return `
+      <div class="cartao vidro hv-filtros fab-filtros">
+        <div class="hv-linha">
+          <label class="f"><span>Tipo</span><select id="fab-tipo"><option value="">Todos</option>${tipos.map((t) => `<option ${f.tipo === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+          <label class="f"><span>Mostrar</span><select id="fab-mostrar">${[["", "Vendidos + lista"], ["vendidos", "Só vendidos no período"], ["parados", "Parados (sem venda no período)"], ["pedir", "Marcados “a pedir”"], ["pedido", "Já pedidos à fábrica"], ["recebido", "Recebidos"], ["ocultos", "Ocultos da lista"]].map(([k, t]) => `<option value="${k}" ${f.mostrar === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label class="f"><span>Ordenar por</span><select id="fab-ordem">${[["vendidas", "Mais vendidos"], ["menos", "Menos vendidos"], ["tendencia", "Maior subida"], ["pedir", "Quantidade a pedir"], ["tipo", "Tipo"], ["nome", "Nome"], ["codigo", "Código interno"]].map(([k, t]) => `<option value="${k}" ${f.ordem === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label class="busca vidro hv-busca">${ico("busca")}<input id="fab-busca" type="search" placeholder="Código interno, fabricante, RED, nome, tipo, nota…" autocomplete="off" spellcheck="false" value="${esc(f.buscaP)}"></label>
+        </div>
+      </div>
+      <div class="kpis">
+        ${kpi("Peças vendidas", fmtInt.format(pecas), `${fmtInt.format(linhas.filter((l) => l.qtd).length)} produto(s) diferentes`, "diamante", "ouro")}
+        ${kpi("Entraram", fmtInt.format(entrou), "peças recebidas da fábrica no período", "caminhao")}
+        ${kpi("A pedir", fmtInt.format(aPedir), "peças na lista (sem as já pedidas)", "recibo")}
+        ${kpi("Parados", fmtInt.format(parados), "produtos com peças e sem venda no período", "alerta", parados ? "kpi-alerta" : "")}
+      </div>
+      <div class="cartao vidro">
+        <p class="fab-ajuda">${ico("ajuda")}<span>Cada venda registada numa maleta conta aqui sozinha. Ajuste a coluna <b>Pedir</b> (vem sugerido o que saiu), escolha a situação e escreva notas — tudo fica guardado e passa para os outros PCs. Quando a encomenda chegar, marque <b>Recebido</b> para registar a entrada e somar ao estoque.</span></p>
+        ${linhas.length ? `<div class="tabela-box hv-tabela fab-tabela"><table class="tabela">
+          <thead><tr><th class="fab-c-foto"></th><th>Produto</th><th class="c" title="Peças vendidas no período">Saiu</th><th class="m-esc">Desempenho</th><th class="c m-esc" title="Peças recebidas da fábrica no período">Entrou</th><th class="c" title="Estoque da loja">Estoque</th><th class="c m-esc" title="Peças nas maletas">Maletas</th><th class="m-esc">Última venda</th><th class="c">Pedir</th><th>Situação</th><th class="m-esc">Nota</th><th></th></tr></thead>
+          <tbody>${linhas.map((l) => `<tr data-chave="${esc(l.chave)}" class="${l.ed.estado ? "fab-e-" + l.ed.estado : ""}">
+            <td class="fab-c-foto">${l.fotos.length ? `<button class="fab-foto" data-foto="${esc(l.fotos[0])}" data-abrir="${esc(l.p.id)}" title="Ver produto (${l.fotos.length} foto(s))">${l.fotos.length > 1 ? `<i>${l.fotos.length}</i>` : ""}</button>` : `<span class="fab-foto vazia">${ico("foto")}</span>`}</td>
+            <td class="fab-prod">${l.p ? `<button class="link" data-abrir="${esc(l.p.id)}">${esc(l.nome || "(sem nome)")}</button>` : `<b>${esc(l.nome || "(sem nome)")}</b>`}
+              ${l.tipo ? `<span class="etiqueta">${esc(l.tipo)}</span>` : ""}${l.ed.manual ? `<span class="etiqueta fab-manual" title="Junto à lista à mão">manual</span>` : ""}${!l.p && !l.chave.startsWith("m:") ? `<span class="etiqueta" title="Produto já não existe no catálogo">fora do catálogo</span>` : ""}
+              ${codigos(l)}</td>
+            <td class="c"><b class="fab-qtd">${fmtInt.format(l.qtd)}</b>${l.total ? `<small class="fab-ant">${eur(l.total)}</small>` : ""}</td>
+            <td class="m-esc">${l.desemp ? `<span class="etiqueta fab-d-${l.desemp}">${ROT_DESEMP[l.desemp]}</span>` : ""}${tendTxt(l)}</td>
+            <td class="c m-esc">${l.entrou ? fmtInt.format(l.entrou) : "—"}</td>
+            <td class="c ${l.estoque === 0 ? "neg" : ""}">${l.estoque === null ? "—" : fmtInt.format(l.estoque)}</td>
+            <td class="c m-esc">${l.maletas ? fmtInt.format(l.maletas) : "—"}</td>
+            <td class="m-esc">${l.ultima ? esc(quando(l.ultima)) : "nunca"}</td>
+            <td class="c"><input class="campo fab-pedir" data-ed="pedir" type="number" min="0" step="1" inputmode="numeric" value="${l.ed.pedir !== undefined && l.ed.pedir !== "" ? esc(l.ed.pedir) : ""}" placeholder="${l.sugestao}" title="Sugestão: ${l.sugestao} (o que saiu no período)"></td>
+            <td><select class="fab-estado" data-ed="estado">${ESTADOS_FAB.map(([k, t]) => `<option value="${k}" ${(l.ed.estado || "") === k ? "selected" : ""}>${t}</option>`).join("")}</select>${l.ed.pedidoEm && l.ed.estado === "pedido" ? `<small class="fab-ant">em ${esc(new Date(l.ed.pedidoEm).toLocaleDateString("pt-PT"))}</small>` : ""}</td>
+            <td class="m-esc"><input class="campo fab-nota" data-ed="nota" type="text" maxlength="200" value="${esc(l.ed.nota || "")}" placeholder="Nota…"></td>
+            <td class="fab-acoes">${l.ed.manual && !l.qtd ? `<button class="btn-ico" data-tirar title="Tirar da lista">${ico("lixo")}</button>` : `<button class="btn-ico" data-ocultar title="${l.ed.oculto ? "Voltar a mostrar" : "Ocultar da lista"}">${ico(l.ed.oculto ? "check" : "x")}</button>`}</td>
+          </tr>`).join("")}</tbody>
+          <tfoot><tr><td></td><td>Total (${fmtInt.format(linhas.length)} produto(s))</td><td class="c">${fmtInt.format(pecas)}</td><td class="m-esc"></td><td class="c m-esc">${fmtInt.format(entrou)}</td><td></td><td class="m-esc"></td><td class="m-esc"></td><td class="c">${fmtInt.format(aPedir)}</td><td colspan="3"></td></tr></tfoot>
+        </table></div>`
+        : `<p class="nada">${f.mostrar === "parados" ? "Nenhum produto parado com estes filtros." : "Nenhum produto vendido neste período. Mude o período, veja os “Parados” ou junte produtos com “Adicionar produto”."}</p>`}
+      </div>`;
+  }
+
+  function ligarListaFabrica(v, linhas) {
+    const f = E.hv, re = () => desenharHistoricoVendas();
+    for (const [id, k] of [["#fab-tipo", "tipo"], ["#fab-mostrar", "mostrar"], ["#fab-ordem", "ordem"]]) { const el = $(id, v); if (el) el.onchange = () => { f[k] = el.value; re(); }; }
+    const bu = $("#fab-busca", v);
+    if (bu) bu.addEventListener("input", debounce(() => { f.buscaP = bu.value; re(); const n = $("#fab-busca"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250));
+    const porChave = new Map(linhas.map((l) => [l.chave, l]));
+    $$("[data-foto]", v).forEach((b) => Fotos.miniatura(b.dataset.foto, b));
+    $$("[data-abrir]", v).forEach((b) => b.onclick = () => abrirGaveta(b.dataset.abrir));
+    $$("tr[data-chave]", v).forEach((tr) => {
+      const l = porChave.get(tr.dataset.chave); if (!l) return;
+      const pe = $("[data-ed=pedir]", tr), no = $("[data-ed=nota]", tr), es = $("[data-ed=estado]", tr);
+      pe.onchange = () => { const n = pe.value.trim() === "" ? "" : Math.max(0, Math.trunc(Number(pe.value) || 0)); if (n !== "") pe.value = n; salvarFab(l.chave, { pedir: n }); };
+      if (no) no.onchange = () => salvarFab(l.chave, { nota: no.value.trim() });
+      es.onchange = () => mudarEstadoFab(l, es.value, Number(pe.value.trim() === "" ? l.sugestao : pe.value) || 0);
+      const oc = $("[data-ocultar]", tr);
+      if (oc) oc.onclick = async () => { await salvarFab(l.chave, { oculto: !l.ed.oculto }); re(); };
+      const ti = $("[data-tirar]", tr);
+      if (ti) ti.onclick = async () => {
+        if (!(await confirmar({ titulo: "Tirar da lista", texto: `Tirar “${esc(l.nome)}” da lista para a fábrica? (as vendas não são apagadas)`, botao: "Tirar", perigo: true }))) return;
+        await salvarFab(l.chave, null); re();
+      };
+    });
+    v.querySelectorAll(".fab-pedir").forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); i.blur(); } }));
+  }
+
+  /** Muda a situação; ao marcar "Recebido" regista a entrada e (se a loja quiser) soma ao estoque. */
+  async function mudarEstadoFab(l, estado, qtd) {
+    const mud = { estado };
+    if (estado === "pedido") { mud.pedidoEm = agora(); mud.pedidoQtd = qtd; }
+    if (estado === "recebido") {
+      const sug = l.ed.pedidoQtd || qtd || 0;
+      const el = abrirModal({ titulo: "Encomenda recebida", icone: "caminhao", corpoHtml: `
+        <p>Quantas peças de <b>${esc(l.nome)}</b> chegaram da fábrica?</p>
+        <label class="f"><span>Peças recebidas</span><input class="campo" id="fab-rec-q" type="number" min="0" step="1" inputmode="numeric" value="${sug}"></label>
+        ${l.p ? `<label class="check"><input type="checkbox" id="fab-rec-est" checked><span>Somar ao estoque da loja (agora ${fmtInt.format(l.estoque || 0)})</span></label>` : `<p class="fraco">Este produto não está no catálogo: a entrada fica só registada na lista.</p>`}`,
+        botoes: [{ texto: "Cancelar", classe: "fantasma", acao: () => { desenharHistoricoVendas(); } },
+          { texto: "Registar entrada", classe: "ouro", acao: async (m) => {
+            const q = Math.max(0, Math.trunc(Number($("#fab-rec-q", m).value) || 0));
+            const entradas = [...(l.ed.entradas || []), { em: agora(), qtd: q }].slice(-60);
+            await salvarFab(l.chave, { estado: "recebido", recebidoEm: agora(), entradas, pedir: "" });
+            const p = l.p && E.produtos.get(l.p.id);
+            if (q && p && $("#fab-rec-est", m) && $("#fab-rec-est", m).checked) {
+              await confirmarMudancas([Object.assign({}, p, { quantidade: Math.max(0, Number(p.quantidade) || 0) + q })], "entrada da fábrica");
+              toast(`${q} peça(s) somadas ao estoque de “${p.nome}”.`, "ok");
+            } else toast("Entrada registada.", "ok");
+            desenharHistoricoVendas();
+          } }] });
+      const fundo = $("#modal-fundo"); // fechar com Esc/X também volta a desenhar (desfaz a escolha na lista)
+      const obs = new MutationObserver(() => { if (fundo.hidden) { obs.disconnect(); if (E.vista === "vendas") desenharHistoricoVendas(); } });
+      obs.observe(fundo, { attributes: true, attributeFilter: ["hidden"] });
+      return el;
+    }
+    await salvarFab(l.chave, mud);
+    desenharHistoricoVendas();
+  }
+
+  /** Junta à lista um produto do catálogo ou um produto novo (que ainda não existe no catálogo). */
+  function adicionarProdutoFab() {
+    const prods = vivos();
+    const el = abrirModal({ titulo: "Adicionar produto à lista", icone: "mais", largo: true, corpoHtml: `
+      <label class="busca vidro">${ico("busca")}<input id="fab-add-busca" type="search" placeholder="Procurar no catálogo: código, nome, tipo…" autocomplete="off"></label>
+      <div class="fab-add-lista" id="fab-add-lista"></div>
+      <details class="fab-add-novo"><summary>Produto que ainda não está no catálogo</summary>
+        <div class="fab-add-grade">
+          <label class="f"><span>Nome</span><input class="campo" id="fab-n-nome" maxlength="120"></label>
+          <label class="f"><span>Tipo</span><input class="campo" id="fab-n-tipo" maxlength="60" list="fab-n-tipos"><datalist id="fab-n-tipos">${(E.config.categorias || []).map((t) => `<option value="${esc(t)}">`).join("")}</datalist></label>
+          <label class="f"><span>Cód. fabricante</span><input class="campo" id="fab-n-fabri" maxlength="60"></label>
+          <label class="f"><span>Código RED</span><input class="campo" id="fab-n-red" maxlength="60"></label>
+          <label class="f"><span>Cód. interno</span><input class="campo" id="fab-n-cod" maxlength="60"></label>
+          <label class="f"><span>Pedir</span><input class="campo" id="fab-n-pedir" type="number" min="0" step="1" inputmode="numeric"></label>
+        </div>
+        <button class="btn ouro pequeno" id="fab-n-ok">${ico("mais")}<span>Juntar à lista</span></button>
+      </details>`,
+      botoes: [{ texto: "Fechar", classe: "fantasma" }] });
+    const lista = $("#fab-add-lista", el), busca = $("#fab-add-busca", el);
+    const ja = itensFab();
+    const desenhar = () => {
+      const termos = semAcento(busca.value).split(/\s+/).filter(Boolean);
+      const achados = (termos.length ? prods.filter((p) => termos.every((t) => (E.busca.get(p.id) || "").includes(t))) : prods).slice(0, 40);
+      lista.innerHTML = achados.length ? achados.map((p) => `<button class="fab-add-item" data-pid="${esc(p.id)}">
+          <b>${esc(p.nome)}</b><span>${esc([p.codigo && "Int. " + p.codigo, p.codigo_fabri && "Fabr. " + p.codigo_fabri, p.codigo_red && "RED " + p.codigo_red, p.tipo].filter(Boolean).join(" · "))}</span>
+          <em>${ja[p.id] && (ja[p.id].manual || ja[p.id].estado) ? "já na lista" : `estoque ${fmtInt.format(Math.max(0, p.quantidade || 0))}`}</em></button>`).join("")
+        : `<p class="nada">Nada encontrado no catálogo.</p>`;
+      $$("[data-pid]", lista).forEach((b) => b.onclick = async () => {
+        await salvarFab(b.dataset.pid, { manual: true, oculto: false, estado: (ja[b.dataset.pid] || {}).estado || "pedir" });
+        toast("Produto junto à lista (marcado “a pedir”).", "ok"); fecharModal(); desenharHistoricoVendas();
+      });
+    };
+    busca.addEventListener("input", debounce(desenhar, 150));
+    desenhar();
+    $("#fab-n-ok", el).onclick = async () => {
+      const g = (id) => $(id, el).value.trim();
+      if (!g("#fab-n-nome") && !g("#fab-n-fabri") && !g("#fab-n-red")) return toast("Escreva pelo menos o nome ou um código.", "erro");
+      const pedir = g("#fab-n-pedir");
+      await salvarFab("m:" + novoId(), { manual: true, estado: "pedir", nome: g("#fab-n-nome"), tipo: g("#fab-n-tipo"), codigo_fabri: g("#fab-n-fabri"),
+        codigo_red: g("#fab-n-red"), codigo: g("#fab-n-cod"), pedir: pedir === "" ? "" : Math.max(0, Math.trunc(Number(pedir) || 0)) });
+      toast("Produto novo junto à lista.", "ok"); fecharModal(); desenharHistoricoVendas();
+    };
+  }
+
+  /** Linhas que vão no pedido à fábrica: as visíveis com quantidade a pedir e ainda não pedidas/recebidas. */
+  const linhasDoPedido = (linhas) => linhas.filter((l) => l.pedir > 0 && l.ed.estado !== "pedido" && l.ed.estado !== "recebido");
+
+  function exportarFabricaCsv(linhas) {
+    const d = ";", cel = (x) => { const s = String(x ?? ""); return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const out = [["codigo_interno", "codigo_fabricante", "codigo_red", "produto", "tipo", "saiu_no_periodo", "periodo_anterior", "desempenho", "entrou", "estoque", "nas_maletas", "ultima_venda", "pedir", "situacao", "nota"].join(d)];
+    for (const l of linhas) out.push([l.codigo, l.fabri, l.red, l.nome, l.tipo, l.qtd, l.ant === null ? "" : l.ant, l.desemp ? ROT_DESEMP[l.desemp].replace(/^[^A-Za-zÀ-ú]+/, "") : "", l.entrou,
+      l.estoque === null ? "" : l.estoque, l.maletas, l.ultima ? dataHora(l.ultima) : "", l.pedir, (ESTADOS_FAB.find((e) => e[0] === (l.ed.estado || "")) || ["", ""])[1].replace("—", ""), l.ed.nota || ""].map(cel).join(d));
+    baixarArquivo(`lista-fabrica-${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + out.join("\r\n"), "text/csv;charset=utf-8");
+  }
+
+  async function imprimirPedidoFabrica(linhas, descr) {
+    const lista = linhasDoPedido(linhas);
+    if (!lista.length) return toast("Nenhum produto com quantidade a pedir (as linhas já marcadas como “pedido” ou “recebido” não entram).", "erro");
+    const urls = await Promise.all(lista.map((l) => (l.fotos[0] ? Fotos.obter(l.fotos[0]).catch(() => "") : "")));
+    const total = lista.reduce((s, l) => s + l.pedir, 0);
+    const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Pedido à fábrica — SB Joias</title><style>
+      body{font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#111;margin:28px}
+      header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:12px}
+      header .logo{height:64px;order:2} h1{font:600 26px Georgia,serif;margin:0;color:#8a6812} header p{margin:0;color:#555}
+      table{width:100%;border-collapse:collapse} th,td{padding:6px 8px;border-bottom:1px solid #e5dfd0;text-align:left;vertical-align:middle}
+      th{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#666} .n{text-align:right;font-variant-numeric:tabular-nums}
+      td.f{width:64px} td.f img{width:56px;height:56px;object-fit:cover;border-radius:6px;display:block} .q{font:600 18px Georgia,serif;color:#8a6812}
+      .cod{font-family:Consolas,monospace} .nota{color:#555;font-size:11px} tfoot td{font-weight:600;border-bottom:0}
+      @page{margin:14mm} tr{break-inside:avoid}</style></head><body>
+      <header><img class="logo" src="${LOGO_IMPRESSAO()}" alt="Santa Beleza"><div><h1>Pedido à fábrica</h1><p>${esc(dataHora(agora()))} · vendas de ${esc(descr)}</p></div></header>
+      <table><thead><tr><th></th><th>Cód. fabricante</th><th>Código RED</th><th>Cód. interno</th><th>Produto</th><th>Tipo</th><th class="n">Vendidas</th><th class="n">Pedir</th></tr></thead>
+      <tbody>${lista.map((l, i) => `<tr><td class="f">${urls[i] ? `<img src="${esc(urls[i])}" alt="">` : ""}</td><td class="cod">${esc(l.fabri || "—")}</td><td class="cod">${esc(l.red || "—")}</td><td class="cod">${esc(l.codigo || "—")}</td>
+        <td>${esc(l.nome)}${l.ed.nota ? `<div class="nota">${esc(l.ed.nota)}</div>` : ""}</td><td>${esc(l.tipo)}</td><td class="n">${fmtInt.format(l.qtd)}</td><td class="n q">${fmtInt.format(l.pedir)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="6">${fmtInt.format(lista.length)} produto(s)</td><td></td><td class="n q">${fmtInt.format(total)}</td></tr></tfoot></table></body></html>`;
+    imprimirHtml(html);
+    const ok = await confirmar({ titulo: "Marcar como pedido?", icone: "caminhao", texto: `Marcar os ${fmtInt.format(lista.length)} produto(s) desta lista como <b>pedidos à fábrica</b>? Assim não entram de novo no próximo pedido.`, botao: "Marcar como pedido" });
+    if (!ok) return;
+    const itens = Object.assign({}, itensFab()), t = agora();
+    for (const l of lista) itens[l.chave] = Object.assign({}, itens[l.chave], { estado: "pedido", pedidoEm: t, pedidoQtd: l.pedir, em: t });
+    await salvarConfig({ fabrica: { itens } });
+    toast(`${fmtInt.format(lista.length)} produto(s) marcados como pedidos.`, "ok");
+    desenharHistoricoVendas();
+  }
+
   function desenharHistoricoVendas() {
-    const v = $("#vista-vendas"), f = E.hv;
+    const v = $("#vista-vendas"), f = E.hv, produtos = f.aba !== "vendas";
     const fech = fechamentosPorRev();
     // meses: do mais antigo com vendas até hoje
     const vendasTodas = [...E.movimentos.values()].filter((m) => m.tipo === "venda" && !m.excluido);
@@ -2902,7 +3211,8 @@
     for (const [rid, l] of fech) if (!f.rev || f.rev === rid) for (const a of l) listaFech.push(a);
     listaFech.sort((a, b) => b.em - a.em);
     const revs = [...E.revendedores.values()].filter((r) => !r.excluido || vendasTodas.some((m) => m.revendedorId === r.id)).sort((a, b) => colator.compare(a.nome, b.nome));
-    const linhas = vendasFiltradas();
+    const todasFab = produtos ? linhasFabrica() : [], linhasFab = produtos ? filtrarFabrica(todasFab) : [];
+    const linhas = produtos ? [] : vendasFiltradas();
     let total = 0, pecas = 0, lucro = 0, parte = 0, gastos = 0;
     const contas = linhas.map((x) => { const r = revPorId(x.m.revendedorId); const c = M.contaVenda(x.m, r && r.comissao, gastosDe);
       total += c.vendido; pecas += Number(x.m.qtd) || 0; lucro += c.lucro; parte += c.parte; gastos += c.gastos; return c; });
@@ -2913,8 +3223,12 @@
     const descr = f.modo === "mes" ? nomeMes(f.mes) : f.modo === "fechamento" ? (f.fech === "aberto" ? "vendas em aberto (ainda sem fechamento)" : (() => { const a = E.movimentos.get(f.fech); const r = a && revPorId(a.revendedorId); return a ? `fechamento de ${dataHora(a.em)}${r ? " · " + r.nome : ""}` : "escolha um fechamento"; })())
       : f.modo === "intervalo" ? `${f.de || "início"} a ${f.ate || "hoje"}` : "todas as vendas";
     v.innerHTML = `
-      <header class="topo"><div class="titulo"><h1>Histórico de vendas</h1><p>${esc(descr)}${f.rev ? ` · ${esc((revPorId(f.rev) || {}).nome || "")}` : ""}</p></div>
-        <button class="btn" id="hv-csv" ${linhas.length ? "" : "disabled"}>${ico("exportar")}<span>Exportar CSV</span></button></header>
+      <header class="topo"><div class="titulo"><h1>${produtos ? "Lista para a fábrica" : "Registo de vendas"}</h1><p>${produtos ? "o que saiu, o que entrou e o que pedir · " : ""}${esc(descr)}${f.rev ? ` · ${esc((revPorId(f.rev) || {}).nome || "")}` : ""}</p></div>
+        <div class="grupo"><div class="segmentado" id="hv-aba"><button data-a="produtos" class="${produtos ? "ativo" : ""}">${ico("caminhao")}<span>Lista para a fábrica</span></button><button data-a="vendas" class="${produtos ? "" : "ativo"}">${ico("recibo")}<span>Registo de vendas</span></button></div>
+        ${produtos ? `<button class="btn" id="fab-add">${ico("mais")}<span>Adicionar produto</span></button>
+          <button class="btn ouro" id="fab-imprimir" ${linhasDoPedido(linhasFab).length ? "" : "disabled"} title="Imprime (ou guarda em PDF) a lista a pedir, com fotos e códigos">${ico("imprimir")}<span>Pedido à fábrica</span></button>
+          <button class="btn" id="fab-csv" ${linhasFab.length ? "" : "disabled"}>${ico("exportar")}<span>CSV</span></button>`
+        : `<button class="btn" id="hv-csv" ${linhas.length ? "" : "disabled"}>${ico("exportar")}<span>Exportar CSV</span></button>`}</div></header>
       <div class="cartao vidro hv-filtros">
         <div class="segmentado" id="hv-modo">${[["mes", "Por mês"], ["fechamento", "Por fechamento"], ["intervalo", "Entre datas"], ["tudo", "Tudo"]].map(([k, t]) => `<button data-m="${k}" class="${f.modo === k ? "ativo" : ""}">${t}</button>`).join("")}</div>
         <div class="hv-linha">
@@ -2927,13 +3241,13 @@
             </select></label>` : ""}
           ${f.modo === "intervalo" ? `<label class="f"><span>De</span><input class="campo" type="date" id="hv-de" value="${esc(f.de)}"></label><label class="f"><span>Até</span><input class="campo" type="date" id="hv-ate" value="${esc(f.ate)}"></label>` : ""}
           <label class="f"><span>Maleta (revendedora)</span><select id="hv-rev"><option value="">Todas</option>${revs.map((r) => `<option value="${esc(r.id)}" ${f.rev === r.id ? "selected" : ""}>${esc(r.nome)}${r.excluido ? " (excluída)" : ""}</option>`).join("")}</select></label>
-          <label class="f"><span>Situação</span><select id="hv-estado">${[["", "Todas"], ["aberto", "Em aberto"], ["fechado", "Já fechadas"]].map(([k, t]) => `<option value="${k}" ${f.estado === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          ${produtos ? "" : `<label class="f"><span>Situação</span><select id="hv-estado">${[["", "Todas"], ["aberto", "Em aberto"], ["fechado", "Já fechadas"]].map(([k, t]) => `<option value="${k}" ${f.estado === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
           <label class="f"><span>Origem</span><select id="hv-origem">${[["", "Todas"], ["app", "App da revenda"], ["loja", "Loja"], ["fechamento", "No fechamento"]].map(([k, t]) => `<option value="${k}" ${f.origem === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
           <label class="busca vidro hv-busca">${ico("busca")}<input id="hv-busca" type="search" placeholder="Código, produto ou revendedora…" autocomplete="off" spellcheck="false" value="${esc(f.busca)}"></label>
-          ${f.rev || f.estado || f.origem || f.busca ? `<button class="btn fantasma pequeno" id="hv-limpar">${ico("x")}<span>Limpar filtros</span></button>` : ""}
+          `}${(produtos ? f.rev || f.tipo || f.mostrar || f.buscaP : f.rev || f.estado || f.origem || f.busca) ? `<button class="btn fantasma pequeno" id="hv-limpar">${ico("x")}<span>Limpar filtros</span></button>` : ""}
         </div>
       </div>
-      <div class="kpis">
+      ${produtos ? htmlListaFabrica(linhasFab, todasFab) : `<div class="kpis">
         ${kpi("Vendido", eur(total), `${fmtInt.format(linhas.length)} venda(s)`, "painel", "ouro")}
         ${kpi("Peças", fmtInt.format(pecas), "vendidas", "diamante")}
         ${kpi("Lucro", eur(lucro), `gastos ${eur(gastos)}`, "calc")}
@@ -2954,13 +3268,20 @@
         </table></div>
         ${linhas.length > MAX ? `<p class="nada">A mostrar as ${MAX} mais recentes de ${fmtInt.format(linhas.length)}. Use os filtros ou exporte o CSV para ver todas.</p>` : ""}`
         : `<p class="nada">Nenhuma venda com estes filtros.</p>`}
-      </div>`;
+      </div>`}`;
     ligarHistoricoVendas(v, meses);
+    if (produtos) {
+      ligarListaFabrica(v, linhasFab);
+      $("#fab-add", v).onclick = adicionarProdutoFab;
+      $("#fab-csv", v).onclick = () => exportarFabricaCsv(linhasFab);
+      $("#fab-imprimir", v).onclick = () => imprimirPedidoFabrica(linhasFab, descr);
+    }
   }
 
   function ligarHistoricoVendas(v, meses) {
     const f = E.hv, re = () => desenharHistoricoVendas();
     $$("#hv-modo button", v).forEach((b) => b.onclick = () => { f.modo = b.dataset.m; re(); });
+    $$("#hv-aba button", v).forEach((b) => b.onclick = () => { f.aba = b.dataset.a; re(); });
     const sm = $("#hv-mes", v);
     if (sm) sm.onchange = () => { f.mes = sm.value; re(); };
     $$("[data-mes]", v).forEach((b) => b.onclick = () => {
@@ -2974,12 +3295,12 @@
       if (el) el.onchange = () => { f[k] = el.value; if (k === "rev" && f.modo === "fechamento") f.fech = "aberto"; re(); };
     }
     const bu = $("#hv-busca", v);
-    bu.addEventListener("input", debounce(() => { f.busca = bu.value; re(); const n = $("#hv-busca"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250));
+    if (bu) bu.addEventListener("input", debounce(() => { f.busca = bu.value; re(); const n = $("#hv-busca"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250));
     const li = $("#hv-limpar", v);
-    if (li) li.onclick = () => { Object.assign(f, { rev: "", estado: "", origem: "", busca: "" }); re(); };
+    if (li) li.onclick = () => { Object.assign(f, f.aba === "vendas" ? { rev: "", estado: "", origem: "", busca: "" } : { rev: "", tipo: "", mostrar: "", buscaP: "" }); re(); };
     $$("[data-fech]", v).forEach((b) => b.onclick = () => { f.modo = "fechamento"; f.fech = b.dataset.fech; re(); window.scrollTo(0, 0); });
     $$("[data-abrir-rev]", v).forEach((b) => b.onclick = () => { E.revSel = b.dataset.abrirRev; irPara("revendedores"); desenharRevendedores(); abrirDetalheRev(true); });
-    $("#hv-csv", v).onclick = () => {
+    if ($("#hv-csv", v)) $("#hv-csv", v).onclick = () => {
       const d = ";", cel = (x) => { const s = String(x ?? ""); return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
       const num = (n) => String(C.arred(Number(n) || 0, 2)).replace(".", ",");
       const rot = { app: "app da revenda", loja: "loja", fechamento: "no fechamento" };
