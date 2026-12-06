@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.16.2";
+  const VERSAO = "2.16.3";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1408,7 +1408,7 @@
         <div class="cartao vidro"><h3>Histórico <small>últimos movimentos</small></h3>
           <div class="historico">${hist.length ? hist.map((m) => `<div>
             <span class="tipo t-${esc(m.tipo)}">${esc(M.TIPOS[m.tipo] || m.tipo)}</span>
-            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}${m.conferencia ? ` · maleta conferida${m.conferencia.emAberto ? ` (${m.conferencia.emAberto} em aberto)` : ""}` : ""}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}`}</span>
+            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}${m.conferencia ? ` · maleta conferida${m.conferencia.emAberto ? ` (${m.conferencia.emAberto} em aberto)` : ""}${m.conferencia.naoContados ? ` · ${m.conferencia.naoContados} produto(s) sem contagem` : ""}` : ""}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}`}</span>
             <b>${m.tipo === "venda" || m.tipo === "acerto" ? eur(m.total) : ""}</b>
             ${M.podeDesfazer(m, todosMovs, r) ? `<button class="btn fantasma pequeno h-desfazer" data-desfazer-venda="${esc(m.id)}" title="Desfazer esta venda: as peças voltam para a maleta">${ico("desfazer")}<span>Desfazer</span></button>` : "<i></i>"}
             <small>${esc(dataHora(m.em))}</small></div>`).join("") : `<p class="nada">Sem movimentos ainda.</p>`}</div>
@@ -1829,12 +1829,12 @@
         <p><span class="ac-rot">O que fazer</span>${fazer}</p>
         <p><span class="ac-rot">O que esta etapa faz</span>${faz}</p>
         ${nota ? `<p class="ac-nota">${nota}</p>` : ""}</div>`;
-    const passos = `<ol class="ac-passos">${["Conferência da loja", "Conferência com a revendedora", "Fechamento"].map((t, i) =>
+    const passos = () => `<ol class="ac-passos">${["Conferência da loja", "Conferência com a revendedora", "Fechamento"].map((t, i) =>
       `<li class="${i + 1 === passo ? "atual" : i + 1 < passo ? "feito" : ""}"><b>${i + 1}</b><span>${t}</span></li>`).join("")}</ol>`;
 
     function htmlPasso1() {
       const a = M.acerto([...E.movimentos.values()], E.revendedores.get(revId), gastosDe);
-      return `${passos}
+      return `${passos()}
         ${explica("Etapa 1 de 3 · Conferência da loja",
           `Com a maleta de <b>${esc(r.nome)}</b> à sua frente, procure cada produto (pela pesquisa ou na lista) e escreva em <b>Contadas</b> quantas peças estão lá.
             Se estiver tudo certo, use <b>Tudo confere</b>.`,
@@ -1844,6 +1844,7 @@
         <label class="busca vidro ac-busca">${ico("busca")}<input id="ac-busca" type="search" placeholder="Pesquisar código ou nome do produto…  (Enter vai para a contagem)" autocomplete="off" spellcheck="false" value="${esc(busca1)}"></label>
         <div class="linha-acoes ac-acoes"><button class="btn pequeno" data-ac="tudo">${ico("check")}<span>Tudo confere</span></button>
           <button class="btn fantasma pequeno" data-ac="limpar">Limpar contagem</button><small id="ac-cont"></small></div>
+        <div class="ac-aviso-grande" id="ac-aviso-contagem" hidden></div>
         ${itens.length ? `<div class="tabela-box ac-tabela"><table class="tabela">
           <thead><tr><th>Código</th><th>Produto</th><th class="c">No sistema</th><th class="c">Contadas</th><th class="c">Diferença</th></tr></thead>
           <tbody>${itens.map((x) => `<tr data-id="${esc(x.id)}" data-busca="${esc(chaveBusca(x))}"><td class="cod">${esc(codP(x))}</td><td>${esc(nomeP(x))}</td><td class="c"><b>${fmtInt.format(x.q)}</b></td>
@@ -1857,15 +1858,20 @@
           : `<p class="nada">Nenhuma venda registada desde o último acerto.</p>`}`;
     }
 
+    /** Aviso grande nas etapas 2 e 3 quando a contagem ficou incompleta. */
+    const avisoNaoContados = () => { const n = porContar(); return n ? `<div class="ac-aviso-grande">${ico("alerta")}<div>
+        <b>${n} produto(s) não foram contados na etapa 1</b><span>Foram considerados completos (sem falta). Se quiser contá-los, clique em <b>Voltar</b>.</span></div></div>` : ""; };
+
     function htmlPasso2() {
       const l = comFalta();
       const extra = itens.filter((x) => contado.has(x.id) && contado.get(x.id) > x.q);
-      return `${passos}
+      return `${passos()}
         ${explica("Etapa 2 de 3 · Conferência com a revendedora",
           `Junto com <b>${esc(r.nome)}</b>, veja cada peça que falta e escreva quantas foram <b>Vendidas</b> e quantas <b>Já foram devolvidas à loja</b>.`,
           `<b>Vendidas</b> entram no acerto como vendas, com o preço de venda atual. <b>Já devolvidas</b> voltam ao estoque geral da loja.
             O resto fica <b>em aberto</b>: continua na maleta para resolver num próximo fechamento.`,
           `Nada é gravado ainda: só quando confirmar na etapa 3.`)}
+        ${avisoNaoContados()}
         ${l.length ? `
           <div class="tabela-box ac-tabela"><table class="tabela">
           <thead><tr><th>Produto</th><th class="c">Faltam</th><th class="c">Vendidas</th><th class="c">Já devolvidas à loja</th><th class="c">Em aberto</th></tr></thead>
@@ -1882,13 +1888,14 @@
     function htmlPasso3() {
       const { a, ops, emAberto } = simular();
       const novasV = ops.filter((o) => o.mov.tipo === "venda"), devs = ops.filter((o) => o.mov.tipo === "devolucao");
-      return `${passos}
+      return `${passos()}
         ${explica("Etapa 3 de 3 · Fechamento",
           a.vendas.length ? `Confira os valores abaixo. <b>Depois de receber o dinheiro</b>, clique em <b>Confirmar acerto pago</b>.`
             : `Não há vendas para acertar. Clique em <b>Concluir conferência</b> para registar a conferência da maleta.`,
           `Ao confirmar: regista as vendas e devoluções da etapa 2, <b>fecha todas as vendas do período</b> (deixam de poder ser desfeitas)
             e grava o acerto no histórico. As peças que sobram continuam na maleta da revendedora, e o próximo período começa do zero.`,
           `Pode clicar em <b>Voltar</b> para corrigir as etapas anteriores. Fechar a janela agora não grava nada.`)}
+        ${avisoNaoContados()}
         ${a.vendas.length ? `<div class="acerto">
             <div><small>Vendido</small><b>${eur(a.vendido)}</b><span>${fmtInt.format(a.pecas)} peça(s)</span></div>
             <div><small>Gastos das peças</small><b>${eur(a.gastos)}</b><span>custo, IVA, frete…</span></div>
@@ -1943,6 +1950,12 @@
       });
       const n = porContar();
       $("#ac-cont", el).textContent = n ? `${n} produto(s) por contar` : "Tudo contado";
+      const av = $("#ac-aviso-contagem", el);
+      if (av) {
+        av.hidden = !n;
+        av.innerHTML = n ? `${ico("alerta")}<div><b>${n === itens.length ? "Nenhum produto foi contado" : `${n} de ${itens.length} produto(s) ainda não foram contados`}</b>
+          <span>Pode avançar mesmo assim, mas os produtos sem contagem serão considerados <b>completos</b> (sem nenhuma peça em falta) e não aparecem na etapa 2.</span></div>` : "";
+      }
     }
 
     function desenhar() {
@@ -1981,7 +1994,6 @@
     async function avancar() {
       if (passo === 1) {
         atualizar1();
-        if (porContar()) throw new Error(`Falta contar ${porContar()} produto(s). Use “Tudo confere” se a maleta estiver completa.`);
         passo = 2; desenhar(); return false;
       }
       if (passo === 2) { ler2(); passo = 3; desenhar(); return false; }
@@ -1990,7 +2002,7 @@
       if (!atual || atual.excluido) throw new Error("Este revendedor já não existe.");
       const { rev, ops, a, emAberto } = simular();
       if (ops.length) await registrarMaleta(rev, ops);
-      const conf = { contadas: itens.reduce((s, x) => s + (contado.get(x.id) || 0), 0), faltas: comFalta().reduce((s, x) => s + falta(x), 0), emAberto };
+      const conf = { contadas: itens.reduce((s, x) => s + (contado.get(x.id) || 0), 0), faltas: comFalta().reduce((s, x) => s + falta(x), 0), emAberto, naoContados: porContar() };
       if (a.vendas.length) {
         await gravarColecao("movimentos", [Object.assign(M.fecharAcerto(E.revendedores.get(revId), a, ctxMov()), { conferencia: conf })]);
         desenharRevendedores();
