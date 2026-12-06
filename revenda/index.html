@@ -6,12 +6,20 @@
   <title>SB Joias · Revenda</title>
   <meta name="description" content="A maleta da revendedora SB Joias: peças, vendas, fotos e reposição">
   <meta name="theme-color" content="#0b0b0d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SB Revenda">
+  <meta name="format-detection" content="telephone=no">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="../icons/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="icon" href="../icons/favicon-64.png" sizes="64x64" type="image/png">
   <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
   <script>
-    try { document.documentElement.dataset.theme = localStorage.getItem("sbrevenda.tema") || "escuro"; } catch (e) {}
+    try {
+      var tema = localStorage.getItem("sbrevenda.tema") || "escuro";
+      document.documentElement.dataset.theme = tema;
+      if (tema === "claro") document.querySelector('meta[name="theme-color"]').content = "#f4f0e6";   // cor da barra do navegador
+    } catch (e) {}
   </script>
   <link rel="stylesheet" href="../css/app.css">
   <link rel="stylesheet" href="revenda.css">

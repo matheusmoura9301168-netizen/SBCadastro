@@ -9,7 +9,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, Drive = window.SBDrive, P = window.SBPortal;
-  const VERSAO = "1.4.0";
+  const VERSAO = "1.5.0";
   Drive.usarPrefixo("sbrevenda");           // login separado do app da loja
   Drive.configurar(window.SBCADASTRO_CLIENT_ID || "");
   const CHAVE_API = window.SBCADASTRO_API_KEY || "";
@@ -107,6 +107,7 @@
     $("[data-fechar]", el).onclick = () => fecharModal();
     fundo.onmousedown = (e) => { if (e.target === fundo) fecharModal(); };
     fundo.hidden = false;
+    document.documentElement.classList.add("rv-modal");   // a página por trás não rola
     // o botão "voltar" do telemóvel fecha a janela em vez de sair do app
     if (!modalHist) { history.pushState({ rvModal: 1 }, ""); modalHist = true; }
     if (aoAbrir) aoAbrir(el);
@@ -116,6 +117,7 @@
     const fundo = $("#modal-fundo");
     if (fundo.hidden) return;
     fundo.hidden = true; fundo.innerHTML = "";
+    document.documentElement.classList.remove("rv-modal");
     if (modalHist && !deVoltar) { modalHist = false; history.back(); }
   }
   window.addEventListener("popstate", () => { if (modalHist) { modalHist = false; fecharModal(true); } });
@@ -430,7 +432,30 @@
     atualizarPill(); atualizarNav(); desenharConteudo();
   }
 
-  function irPara(aba) { U.aba = aba; atualizarNav(); desenharConteudo(); window.scrollTo(0, 0); }
+  /**
+   * Barras do navegador e teclado no telemóvel (Safari e Chrome): a área realmente visível vem do
+   * visualViewport. Com o teclado aberto a barra de baixo esconde-se e as janelas ficam acima do teclado.
+   */
+  function vigiarEcra() {
+    const raiz = document.documentElement, vv = window.visualViewport;
+    const medir = () => {
+      const alt = vv ? vv.height : window.innerHeight;
+      const teclado = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      raiz.style.setProperty("--vvh", alt + "px");
+      raiz.style.setProperty("--teclado", (teclado > 80 ? teclado : 0) + "px");
+      const ativo = document.activeElement;
+      const escrevendo = ativo && (ativo.tagName === "INPUT" || ativo.tagName === "TEXTAREA") && !["checkbox", "radio", "file", "button"].includes(ativo.type);
+      raiz.classList.toggle("rv-teclado", escrevendo && (teclado > 80 || (vv && vv.height < window.screen.height * 0.6)));
+    };
+    medir();
+    if (vv) { vv.addEventListener("resize", medir); vv.addEventListener("scroll", medir); }
+    window.addEventListener("resize", medir);
+    window.addEventListener("orientationchange", () => setTimeout(medir, 300));
+    document.addEventListener("focusin", () => setTimeout(medir, 350));
+    document.addEventListener("focusout", () => setTimeout(medir, 350));
+  }
+
+  function irPara(aba) { document.documentElement.classList.remove("rv-com-carrinho"); U.aba = aba; atualizarNav(); desenharConteudo(); window.scrollTo(0, 0); }
 
   function atualizarNav() {
     const aguard = P.pendentes(S.itens, dec()).length;
@@ -710,6 +735,7 @@
     if (!car) return;
     const pecas = [...U.carrinho.values()].reduce((s, x) => s + x, 0);
     car.hidden = !pecas;
+    document.documentElement.classList.toggle("rv-com-carrinho", !!pecas);   // espaço no fim da lista para o carrinho não tapar a última peça
     $("#rv-car-txt").innerHTML = `<b>${fmtInt.format(pecas)}</b> peça(s) em ${fmtInt.format(U.carrinho.size)} produto(s)`;
     atualizarNav();
   }
@@ -849,6 +875,7 @@
     try { S = Object.assign({}, PADRAO, (await KV.ler("estado")) || {}); } catch (err) { console.warn("estado", err); }
     if (!Array.isArray(S.itens)) S.itens = [];
     U.sync = !Drive.temToken() && S.maletaId ? "login" : S.sujo ? "pendente" : "ok";
+    vigiarEcra();
     desenhar();
     Drive.preparar();
     if (S.maletaId && Drive.temToken()) sincronizar(false);

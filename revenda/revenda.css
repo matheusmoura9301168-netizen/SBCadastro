@@ -1,6 +1,12 @@
 /* SB Joias — App da revenda (pensado primeiro para o telemóvel). Usa as cores e componentes de ../css/app.css. */
-body.rv { overflow: auto; min-height: 100%; }
-.rv-carregando { display: grid; place-items: center; min-height: 100vh; color: var(--texto-3); }
+/* Quem rola é a página (não o body): assim o Safari e o Chrome escondem/mostram as barras deles ao rolar,
+   o toque no topo do iPhone volta ao início e a barra de baixo do app fica sempre visível. */
+html { height: auto; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--bg); }
+body.rv { height: auto; min-height: 100vh; min-height: 100dvh; overflow: visible; overflow-x: hidden; overflow-x: clip;
+  -webkit-tap-highlight-color: transparent; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+html.rv-modal, html.rv-modal body.rv { overflow: hidden; }
+.rv button, .rv .btn, .rv a, .rv label, .rv input, .rv select { touch-action: manipulation; }
+.rv-carregando { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; color: var(--texto-3); }
 
 /* ---------- entrada ---------- */
 .rv-entrada { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
@@ -147,3 +153,70 @@ body.rv { overflow: auto; min-height: 100%; }
 .rv-con.ok svg { color: #5f9f80; }
 .rv-con.mal { border-color: color-mix(in srgb, var(--perigo) 45%, transparent); }
 .rv-con.mal svg { color: var(--perigo); }
+
+/* ---------- telemóvel: barras do navegador, áreas seguras, teclado ---------- */
+.rv-topo { top: 0; }
+.rv-nav { bottom: calc(8px + env(safe-area-inset-bottom)); transition: transform .2s ease, opacity .2s ease; }
+.rv-nav button { min-width: 0; min-height: 48px; justify-content: center; }
+.rv-nav button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-carrinho { bottom: calc(86px + env(safe-area-inset-bottom)); transition: transform .2s ease, opacity .2s ease; }
+.rv-conteudo { padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+html.rv-com-carrinho .rv-conteudo { padding-bottom: calc(170px + env(safe-area-inset-bottom)); }
+/* com o teclado aberto: barra e carrinho saem do caminho (no Chrome do Android subiam por cima dos campos) */
+html.rv-teclado .rv-nav, html.rv-teclado .rv-carrinho { opacity: 0; pointer-events: none; transform: translate(-50%, 140%); }
+html.rv-teclado .toasts { bottom: calc(var(--teclado, 0px) + 10px); }
+
+/* janelas: cabem na área visível (sem ficar por baixo da barra do Safari nem do teclado) */
+.modal-fundo { overscroll-behavior: contain; }
+.modal { max-height: calc(100vh - 40px); max-height: calc(var(--vvh, 100dvh) - 40px); }
+.modal-corpo { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.rv input, .rv select, .rv textarea { font-size: 16px; }   /* evita o zoom automático do iPhone ao tocar num campo */
+.rv .rv-passo .campo { font-size: 16px; }
+
+@media (max-width: 720px), (pointer: coarse) {
+  .modal-fundo { padding: 0; place-items: end stretch; align-items: end; bottom: var(--teclado, 0px); }
+  .modal, .modal.largo { width: 100%; max-height: calc(92vh - var(--teclado, 0px)); max-height: calc(var(--vvh, 100dvh) - 12px - env(safe-area-inset-top));
+    border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  html.rv-teclado .modal { padding-bottom: 0; }
+  .modal-rodape { flex-wrap: wrap; }
+  .modal-rodape .btn { flex: 1 1 auto; min-height: 46px; }
+  .toasts { left: 10px; right: 10px; bottom: calc(92px + env(safe-area-inset-bottom)); align-items: stretch; }
+  .toast { min-width: 0; max-width: none; }
+  .btn-ico { min-width: 40px; min-height: 40px; }
+}
+
+/* ecrãs estreitos (iPhone SE, Androids pequenos) */
+@media (max-width: 380px) {
+  .rv-conteudo { padding-left: 8px; padding-right: 8px; }
+  .rv-topo { padding-left: 10px; padding-right: 10px; gap: 8px; }
+  .rv-marca { height: 30px; }
+  .rv-ola b { font-size: 15px; }
+  .rv-topo .sync-pill { padding: 0 10px; }
+  .rv-topo .sync-pill span { display: none; }
+  .rv-nav { width: calc(100% - 12px); gap: 2px; padding: 5px; }
+  .rv-nav button { font-size: 10px; padding: 6px 2px; }
+  .rv-nav button svg { width: 20px; height: 20px; }
+  .rv-item { gap: 10px; padding: 8px; }
+  .rv-kpis { gap: 8px; }
+  .rv-kpis .kpi { padding: 10px 12px; }
+  .rv-conteudo .acerto { grid-template-columns: 1fr 1fr !important; }
+}
+/* telemóvel deitado: a barra de baixo ocupa menos altura */
+@media (orientation: landscape) and (max-height: 500px) {
+  .rv-topo { position: static; }
+  .rv-nav { width: min(520px, calc(100% - 20px)); padding: 4px; }
+  .rv-nav button { flex-direction: row; gap: 6px; min-height: 40px; padding: 4px; }
+  .rv-conteudo { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .modal, .modal.largo { max-height: calc(var(--vvh, 100dvh) - 8px); }
+}
+
+/* navegadores mais antigos (iPhone com iOS < 16.2, Chrome < 111) não conhecem color-mix: cores de reserva */
+@supports not (color: color-mix(in srgb, red 50%, transparent)) {
+  .rv-pend, .rv-estado.e-aguardando { background: rgba(240, 164, 58, .18); }
+  .rv-estado.e-aprovado, .tipo.t-venda { background: rgba(95, 159, 128, .18); }
+  .rv-estado.e-recusado, .rv-retorno { background: rgba(255, 107, 107, .14); }
+  .tipo.t-foto { background: rgba(124, 196, 255, .16); }
+  .tipo.t-reposicao { background: rgba(201, 160, 255, .16); }
+  .rv-con.mal { border-color: rgba(255, 107, 107, .45); }
+  .modal-fundo { background: rgba(8, 8, 10, .6); }
+}

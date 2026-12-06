@@ -1,6 +1,6 @@
 /* SB Joias Revenda — service worker: guarda o app no telemóvel para abrir sem internet.
  * Ao publicar uma versão nova, aumente VERSAO. */
-const VERSAO = "sbrevenda-v1.4.0";
+const VERSAO = "sbrevenda-v1.5.0";
 const ARQUIVOS = [
   "./", "index.html", "revenda.css", "revenda.js", "manifest.webmanifest",
   "../css/app.css", "../js/config.js", "../js/calc.js", "../js/drive.js", "../js/portal.js",
