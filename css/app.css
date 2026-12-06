@@ -884,3 +884,5 @@ a.tel { color: inherit; }
 .ac-aviso-grande div { display: flex; flex-direction: column; gap: 4px; }
 .ac-aviso-grande b { font-size: 16px; }
 .ac-aviso-grande span { font-size: 13.5px; line-height: 1.45; }
+.ac-tabela .campo.invalido { border-color: var(--perigo); box-shadow: 0 0 0 2px color-mix(in srgb, var(--perigo) 30%, transparent); }
+.historico .t-conferencia { background: var(--ouro-fundo); color: var(--ouro); }

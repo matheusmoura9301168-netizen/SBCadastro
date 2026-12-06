@@ -19,6 +19,7 @@ que guarda os dados no PC e sincroniza 3+ PCs pelo Google Drive.
 - **Revendedores e maletas.** Cadastro de revendedores (contactos, documento, parte do lucro) e a maleta de cada um.
 - **Códigos internos.** Produto novo ou duplicado recebe o próximo código livre (definido em Configurações). Códigos repetidos ficam a vermelho, com aviso, e o filtro **Cód. interno repetido** mostra todos.
 - **Fotos (até 6 por produto).** Na ficha do produto: **Adicionar fotos** (várias de uma vez; no telemóvel abre a câmara), miniaturas para trocar a foto grande e **Usar como principal**. Cada foto é reduzida, vai para `SBCadastro/Fotos` no Drive e só aparece na ficha, para a tabela continuar leve.
+- **Histórico de vendas** (menu Vendas, Alt+6): todas as vendas por mês, por fechamento, entre datas ou tudo; filtros por revendedora, situação (em aberto/fechada), origem (app, loja, fechamento) e pesquisa; totais e CSV.
 - **Relatório de vendas.** No Painel: vendido, peças, parte dos revendedores (sobre o lucro) e o que fica para a loja por período; vendas por revendedor, mais vendidos, peças paradas nas maletas e exportação em CSV.
 - **Ajuda dentro do app.** Menu **Ajuda** (Alt+5; no telemóvel, botão Ajuda em Configurações) com todos os passos, atalhos e problemas comuns, com pesquisa.
 - **Login do Google renovado sozinho.** Quando a sessão está a acabar, o clique seguinte no app renova-a (a janela da Google abre e fecha sozinha).
@@ -33,7 +34,7 @@ A coluna **Estoque geral** são as peças guardadas na loja. A coluna **Em malet
 | **Devolver** (ou **Devolver tudo**) | As peças saem da maleta e voltam ao estoque geral. |
 | **Conferência** | Estar na maleta não significa estar vendido. Com o revendedor, marque na maleta as peças que ele diz que vendeu (e quantas, se tiver mais de uma) e clique em **Registar como vendidas**. As peças não marcadas continuam na maleta. A venda fica registada com o preço de venda atual. |
 | **Desfazer venda** | Marcou por engano? No aviso que aparece logo a seguir, ou no **Histórico** (botão **Desfazer** ao lado da venda), a peça volta para a maleta e sai do acerto. Só vale para vendas ainda não incluídas num acerto pago. |
-| **Fazer acerto** (3 etapas) | 1) a loja conta as peças da maleta e confere as vendas já registadas; 2) loja e revendedor resolvem o que falta (vendida, já devolvida ou continua em aberto); 3) fechamento: resumo e **Confirmar acerto pago**, que fecha as vendas em aberto. Nada é gravado antes da etapa 3. O acerto é sobre o lucro: lucro = vendido − gastos das peças; o revendedor fica com a % dele do lucro; a receber = gastos + parte da loja. |
+| **Fazer acerto** (3 etapas) | 1) a loja conta as peças da maleta (com pesquisa por código ou nome; pode avançar sem contar tudo, com aviso) e confere as vendas já registadas; 2) loja e revendedor resolvem o que falta (vendida, já devolvida ou continua em aberto); 3) fechamento: resumo e **Confirmar acerto pago**, que fecha as vendas em aberto. Nada é gravado antes da etapa 3. O acerto é sobre o lucro: lucro = vendido − gastos das peças; o revendedor fica com a % dele do lucro; a receber = gastos + parte da loja. |
 | **Romaneio** | Imprime a lista da maleta com espaço para as assinaturas. |
 
 Todos os movimentos ficam no histórico do revendedor e são sincronizados entre os PCs como os produtos.

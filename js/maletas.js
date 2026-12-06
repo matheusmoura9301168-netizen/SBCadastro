@@ -11,7 +11,7 @@
 (function (root) {
   "use strict";
 
-  const TIPOS = { envio: "Enviado", devolucao: "Devolvido", venda: "Vendido", acerto: "Acerto pago" };
+  const TIPOS = { envio: "Enviado", devolucao: "Devolvido", venda: "Vendido", acerto: "Acerto pago", conferencia: "Maleta conferida" };
 
   function inteiroPositivo(n) {
     const v = Math.trunc(Number(n));

@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.16.3";
+  const VERSAO = "2.16.5";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -1408,7 +1408,8 @@
         <div class="cartao vidro"><h3>Histórico <small>últimos movimentos</small></h3>
           <div class="historico">${hist.length ? hist.map((m) => `<div>
             <span class="tipo t-${esc(m.tipo)}">${esc(M.TIPOS[m.tipo] || m.tipo)}</span>
-            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}${m.conferencia ? ` · maleta conferida${m.conferencia.emAberto ? ` (${m.conferencia.emAberto} em aberto)` : ""}${m.conferencia.naoContados ? ` · ${m.conferencia.naoContados} produto(s) sem contagem` : ""}` : ""}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}`}</span>
+            <span class="h-nome" title="${esc(m.nome)}">${m.tipo === "acerto" ? `${fmtInt.format(m.qtd)} pçs · a receber ${eur(m.aReceber)}${m.conferencia ? ` · maleta conferida${m.conferencia.emAberto ? ` (${m.conferencia.emAberto} em aberto)` : ""}${m.conferencia.naoContados ? ` · ${m.conferencia.naoContados} produto(s) sem contagem` : ""}` : ""}`
+              : m.tipo === "conferencia" ? `${fmtInt.format((m.conferencia || {}).contadas || 0)} pçs contadas · sem vendas${(m.conferencia || {}).emAberto ? ` · ${m.conferencia.emAberto} em aberto` : ""}${(m.conferencia || {}).naoContados ? ` · ${m.conferencia.naoContados} produto(s) sem contagem` : ""}` : `${fmtInt.format(m.qtd)}× ${esc(m.nome)}${m.pedidoId ? " · pelo app" : ""}`}</span>
             <b>${m.tipo === "venda" || m.tipo === "acerto" ? eur(m.total) : ""}</b>
             ${M.podeDesfazer(m, todosMovs, r) ? `<button class="btn fantasma pequeno h-desfazer" data-desfazer-venda="${esc(m.id)}" title="Desfazer esta venda: as peças voltam para a maleta">${ico("desfazer")}<span>Desfazer</span></button>` : "<i></i>"}
             <small>${esc(dataHora(m.em))}</small></div>`).join("") : `<p class="nada">Sem movimentos ainda.</p>`}</div>
@@ -1902,7 +1903,7 @@
             <div><small>Lucro</small><b class="${a.lucro <= 0.005 ? "neg" : ""}">${eur(a.lucro)}</b><span>vendido − gastos</span></div>
             <div><small>Revendedor (${esc(C.formatarPct(r.comissao || 0))} do lucro)</small><b>${eur(a.comissao)}</b><span>fica com ele</span></div>
             <div class="ouro"><small>A receber</small><b>${eur(a.aReceber)}</b><span>gastos + parte da loja</span></div></div>`
-          : `<div class="aviso info">${ico("alerta")}<span>Não há vendas neste período: não há valores a acertar. Ao concluir, só fica registada a conferência.</span></div>`}
+          : `<div class="aviso info">${ico("alerta")}<span>Não há vendas neste período: não há valores a acertar. Ao concluir, fica registada no histórico só a <b>conferência da maleta</b> (as devoluções da etapa 2, se houver, também).</span></div>`}
         <ul class="conf-lista ac-resumo">
           <li>Vendas já registadas antes: <b>${fmtInt.format(a.vendas.length - novasV.length)}</b></li>
           ${novasV.length ? `<li>Vendas da conferência (entram agora): ${novasV.map((o) => `${o.mov.qtd}× ${esc(o.mov.nome)}`).join(", ")}</li>` : ""}
@@ -1921,9 +1922,12 @@
     function ler2() {
       $$("#ac-corpo tr[data-f]", el).forEach((tr) => {
         const f = Number(tr.dataset.f);
-        let vend = Math.max(0, Math.trunc(Number($(".ac-vend", tr).value) || 0));
-        let dev = Math.max(0, Math.trunc(Number($(".ac-dev", tr).value) || 0));
-        vend = Math.min(vend, f); dev = Math.min(dev, f - vend);
+        const ler = (inp) => { const v = inp.value.trim(), ok = v === "" || /^\d+$/.test(v); inp.classList.toggle("invalido", !ok); return ok ? Number(v) || 0 : 0; };
+        let vend = ler($(".ac-vend", tr));
+        let dev = ler($(".ac-dev", tr));
+        // nunca mais do que as peças em falta: o campo mostra o valor corrigido
+        if (vend > f) { vend = f; $(".ac-vend", tr).value = f; }
+        if (dev > f - vend) { dev = f - vend; $(".ac-dev", tr).value = dev; }
         resol.set(tr.dataset.id, { vend, dev });
         $(".ac-aberto", tr).innerHTML = f - vend - dev ? `<b class="neg">${f - vend - dev}</b>` : "0";
       });
@@ -1942,8 +1946,11 @@
 
     function atualizar1() {
       $$("#ac-corpo tr[data-id]", el).forEach((tr) => {
-        const x = itens.find((i) => i.id === tr.dataset.id), v = $(".ac-qtd", tr).value.trim();
-        if (v === "") contado.delete(x.id); else contado.set(x.id, Math.max(0, Math.trunc(Number(v) || 0)));
+        const x = itens.find((i) => i.id === tr.dataset.id), inp = $(".ac-qtd", tr), v = inp.value.trim();
+        // só números inteiros contam; uma letra por engano não pode virar "0 peças" (tudo em falta)
+        const valido = v === "" || /^\d+$/.test(v);
+        inp.classList.toggle("invalido", !valido);
+        if (!valido || v === "") contado.delete(x.id); else contado.set(x.id, Number(v));
         const d = contado.has(x.id) ? contado.get(x.id) - x.q : null;
         $(".ac-dif", tr).innerHTML = d === null ? "—" : d === 0 ? `<span class="ok">${ico("check")}</span>` : `<b class="${d < 0 ? "neg" : ""}">${d > 0 ? "+" : ""}${d}</b>`;
         tr.classList.toggle("ac-falta", d !== null && d < 0);
@@ -2008,8 +2015,12 @@
         desenharRevendedores();
         toast(`Acerto registado · a receber ${C.formatarEuro(a.aReceber)}`, "ok");
       } else {
-        desenharRevendedores();
-        toast(emAberto ? `Conferência concluída · ${emAberto} peça(s) continuam em aberto` : "Conferência concluída: nada a acertar", "ok");
+        // sem vendas: fica registada só a conferência da maleta (não fecha nada nem mexe nos valores)
+        const atualR = E.revendedores.get(revId), ctx = ctxMov();
+        await gravarColecao("movimentos", [{ id: ctx.novoId(), tipo: "conferencia", revendedorId: revId, produtoId: "", nome: "", codigo: "",
+          qtd: conf.contadas, em: ctx.agora, atualizadoEm: ctx.agora, dispositivo: ctx.dispositivo || "", conferencia: conf }]);
+        if (atualR) desenharRevendedores();
+        toast(emAberto ? `Conferência registada · ${emAberto} peça(s) continuam em aberto` : "Conferência registada: nada a acertar", "ok");
       }
     }
 

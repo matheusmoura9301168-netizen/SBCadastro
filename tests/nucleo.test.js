@@ -399,3 +399,26 @@ test("arquivos: nomes seguros e validação do tipo", () => {
   assert.throws(() => PT.lerDoc("não", PT.APP_PEDIDOS), /JSON/);
   assert.deepEqual(PT.lerDoc(JSON.stringify({ app: PT.APP_PEDIDOS }), PT.APP_PEDIDOS).itens, []);
 });
+
+test("fechamento: vendas do próprio instante entram nesse acerto; conferências não fecham o período", () => {
+  let n = 0;
+  const ctx = (t) => ({ agora: t, dispositivo: "t", novoId: () => "id" + ++n });
+  let rev = { id: "r", comissao: 0.5, maleta: { a: 3 } };
+  const prod = { id: "a", nome: "Anel", quantidade: 0 };
+  const movs = [];
+  // venda feita na etapa 2 e o acerto gravados no mesmo instante
+  const v = MAL.vender(rev, "a", prod, 2, 30, ctx(100), 10); rev = v.rev; movs.push(v.mov);
+  const a = MAL.acerto(movs, rev, () => 0);
+  assert.equal(a.pecas, 2);
+  movs.push(MAL.fecharAcerto(rev, a, ctx(100)));
+  // depois do acerto: nada em aberto, e a venda não pode ser desfeita
+  assert.equal(MAL.acerto(movs, rev, () => 0).vendas.length, 0);
+  assert.equal(MAL.podeDesfazer(v.mov, movs, rev), false);
+  // uma conferência sem vendas não fecha período nem muda contas
+  movs.push({ id: "c1", tipo: "conferencia", revendedorId: "r", qtd: 1, em: 150 });
+  const v2 = MAL.vender(rev, "a", prod, 1, 30, ctx(140), 10); rev = v2.rev; movs.push(v2.mov);
+  const a2 = MAL.acerto(movs, rev, () => 0);
+  assert.equal(a2.pecas, 1);               // a venda das 140 continua em aberto (a conferência das 150 não fecha nada)
+  assert.equal(MAL.ultimoAcerto(movs, rev), 100);
+  assert.equal(rev.maleta.a, undefined);   // 3 − 2 − 1 = 0 → sai da maleta
+});
