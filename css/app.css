@@ -855,3 +855,19 @@ a.tel { color: inherit; }
 .portal-con .pc-neutro { color: var(--texto-3); }
 .portal-con small { color: var(--texto-3); }
 .portal-con .portal-erro td { padding-top: 0; }
+
+/* histórico de vendas */
+#vista-vendas.ativa { overflow: auto; padding-right: 4px; }
+.hv-filtros { display: flex; flex-direction: column; gap: 12px; }
+.hv-linha { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+.hv-linha .f { min-width: 160px; }
+.hv-mes { display: flex; gap: 6px; align-items: center; }
+.hv-mes select { min-width: 190px; text-transform: capitalize; }
+.hv-prox svg { transform: scaleX(-1); }
+.hv-busca { flex: 1; min-width: 220px; }
+.hv-tabela { max-height: 62vh; overflow: auto; }
+.hv-tabela td { white-space: nowrap; }
+.hv-tabela .link { background: none; border: 0; padding: 0; color: var(--ouro); cursor: pointer; font: inherit; text-decoration: underline dotted; }
+.hv-aberto { background: color-mix(in srgb, #f0a43a 18%, transparent); color: #c98420; }
+.hv-o-app { background: color-mix(in srgb, #5f9f80 18%, transparent); }
+.hv-o-fechamento { background: var(--ouro-fundo); }

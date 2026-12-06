@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.15.2";
+  const VERSAO = "2.16.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -58,6 +58,7 @@
     malBusca: { rev: null, txt: "" }, // filtro dos itens da maleta aberta
     relPeriodo: "mes",       // período do relatório de vendas no Painel
     relParadas: 30,          // dias para uma peça contar como parada na maleta
+    hv: { modo: "mes", mes: "", fech: "aberto", de: "", ate: "", rev: "", estado: "", origem: "", busca: "" }, // filtros do histórico de vendas
     pedidos: new Map(),      // revendedorId → { doc, mod }: pedidos enviados pelo app da revenda
   };
 
@@ -2760,6 +2761,166 @@
   }
 
   /* ========================================================================
+   * HISTÓRICO DE VENDAS (por mês, por fechamento, por maleta…)
+   * ===================================================================== */
+  const mesChave = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+  const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  const nomeMes = (k) => { const [a, m] = k.split("-").map(Number); return `${MESES[m - 1]} de ${a}`; };
+
+  /** Acertos (fechamentos) de cada revendedor, por data: revId → [{ id, em, desde }]. */
+  function fechamentosPorRev() {
+    const out = new Map();
+    for (const m of E.movimentos.values()) {
+      if (m.tipo !== "acerto" || m.excluido) continue;
+      if (!out.has(m.revendedorId)) out.set(m.revendedorId, []);
+      out.get(m.revendedorId).push(m);
+    }
+    for (const l of out.values()) { l.sort((a, b) => a.em - b.em); l.forEach((a, i) => { a._desde = i ? l[i - 1].em : 0; }); }
+    return out;
+  }
+
+  /** Em que fechamento entrou a venda (o 1.º acerto do revendedor com data ≥ à da venda) — ou null se está em aberto. */
+  function fechamentoDaVenda(v, fech) {
+    const l = fech.get(v.revendedorId) || [];
+    return l.find((a) => a.em >= v.em) || null;
+  }
+
+  function vendasFiltradas() {
+    const f = E.hv, fech = fechamentosPorRev();
+    const termos = semAcento(f.busca).split(/\s+/).filter(Boolean);
+    let de = null, ate = null, acerto = null;
+    if (f.modo === "mes") { const [a, m] = f.mes.split("-").map(Number); de = new Date(a, m - 1, 1).getTime(); ate = new Date(a, m, 1).getTime(); }
+    else if (f.modo === "intervalo") { de = f.de ? new Date(f.de + "T00:00").getTime() : null; ate = f.ate ? new Date(f.ate + "T00:00").getTime() + 86400000 : null; }
+    else if (f.modo === "fechamento" && f.fech && f.fech !== "aberto") acerto = E.movimentos.get(f.fech) || null;
+    const out = [];
+    for (const m of E.movimentos.values()) {
+      if (m.tipo !== "venda" || m.excluido) continue;
+      if (f.rev && m.revendedorId !== f.rev) continue;
+      if ((de !== null && m.em < de) || (ate !== null && m.em >= ate)) continue;
+      const a = fechamentoDaVenda(m, fech);
+      if (f.modo === "fechamento") {
+        if (f.fech === "aberto") { if (a) continue; }
+        else if (!acerto || !a || a.id !== acerto.id) continue;
+      }
+      if (f.estado === "aberto" && a) continue;
+      if (f.estado === "fechado" && !a) continue;
+      const origem = m.pedidoId ? "app" : m.conferencia ? "fechamento" : "loja";
+      if (f.origem && f.origem !== origem) continue;
+      if (termos.length) {
+        const r = revPorId(m.revendedorId);
+        const txt = semAcento([m.codigo, m.nome, r ? r.nome : ""].join(" "));
+        if (!termos.every((t) => txt.includes(t))) continue;
+      }
+      out.push({ m, a, origem });
+    }
+    return out.sort((x, y) => y.m.em - x.m.em);
+  }
+
+  function desenharHistoricoVendas() {
+    const v = $("#vista-vendas"), f = E.hv;
+    const fech = fechamentosPorRev();
+    // meses: do mais antigo com vendas até hoje
+    const vendasTodas = [...E.movimentos.values()].filter((m) => m.tipo === "venda" && !m.excluido);
+    const primeiro = vendasTodas.reduce((a, m) => Math.min(a, m.em), agora());
+    const meses = [];
+    for (let d = new Date(new Date(primeiro).getFullYear(), new Date(primeiro).getMonth(), 1); d.getTime() <= agora(); d.setMonth(d.getMonth() + 1)) meses.unshift(mesChave(d.getTime()));
+    if (!meses.includes(f.mes)) meses.unshift(f.mes);
+    // fechamentos (do revendedor escolhido, ou de todos)
+    const listaFech = [];
+    for (const [rid, l] of fech) if (!f.rev || f.rev === rid) for (const a of l) listaFech.push(a);
+    listaFech.sort((a, b) => b.em - a.em);
+    const revs = [...E.revendedores.values()].filter((r) => !r.excluido || vendasTodas.some((m) => m.revendedorId === r.id)).sort((a, b) => colator.compare(a.nome, b.nome));
+    const linhas = vendasFiltradas();
+    let total = 0, pecas = 0, lucro = 0, parte = 0, gastos = 0;
+    const contas = linhas.map((x) => { const r = revPorId(x.m.revendedorId); const c = M.contaVenda(x.m, r && r.comissao, gastosDe);
+      total += c.vendido; pecas += Number(x.m.qtd) || 0; lucro += c.lucro; parte += c.parte; gastos += c.gastos; return c; });
+    const eur = (n) => esc(C.formatarEuro(n || 0));
+    const kpi = (rot, val, sub, icone, extra = "") => `<div class="kpi vidro ${extra}">${ico(icone)}<small>${rot}</small><b>${val}</b><span>${sub}</span></div>`;
+    const ROT_ORIGEM = { app: "App da revenda", loja: "Loja", fechamento: "No fechamento" };
+    const MAX = 400, mostra = linhas.slice(0, MAX);
+    const descr = f.modo === "mes" ? nomeMes(f.mes) : f.modo === "fechamento" ? (f.fech === "aberto" ? "vendas em aberto (ainda sem fechamento)" : (() => { const a = E.movimentos.get(f.fech); const r = a && revPorId(a.revendedorId); return a ? `fechamento de ${dataHora(a.em)}${r ? " · " + r.nome : ""}` : "escolha um fechamento"; })())
+      : f.modo === "intervalo" ? `${f.de || "início"} a ${f.ate || "hoje"}` : "todas as vendas";
+    v.innerHTML = `
+      <header class="topo"><div class="titulo"><h1>Histórico de vendas</h1><p>${esc(descr)}${f.rev ? ` · ${esc((revPorId(f.rev) || {}).nome || "")}` : ""}</p></div>
+        <button class="btn" id="hv-csv" ${linhas.length ? "" : "disabled"}>${ico("exportar")}<span>Exportar CSV</span></button></header>
+      <div class="cartao vidro hv-filtros">
+        <div class="segmentado" id="hv-modo">${[["mes", "Por mês"], ["fechamento", "Por fechamento"], ["intervalo", "Entre datas"], ["tudo", "Tudo"]].map(([k, t]) => `<button data-m="${k}" class="${f.modo === k ? "ativo" : ""}">${t}</button>`).join("")}</div>
+        <div class="hv-linha">
+          ${f.modo === "mes" ? `<div class="hv-mes"><button class="btn-ico" data-mes="-1" title="Mês anterior">${ico("voltar")}</button>
+              <select id="hv-mes">${meses.map((k) => `<option value="${k}" ${k === f.mes ? "selected" : ""}>${esc(nomeMes(k))}</option>`).join("")}</select>
+              <button class="btn-ico hv-prox" data-mes="1" title="Mês seguinte">${ico("voltar")}</button></div>` : ""}
+          ${f.modo === "fechamento" ? `<label class="f"><span>Fechamento</span><select id="hv-fech">
+              <option value="aberto" ${f.fech === "aberto" ? "selected" : ""}>Em aberto (desde o último fechamento)</option>
+              ${listaFech.map((a) => { const r = revPorId(a.revendedorId); return `<option value="${esc(a.id)}" ${f.fech === a.id ? "selected" : ""}>${esc(dataHora(a.em))} · ${esc(r ? r.nome : "Revendedor excluído")} · ${eur(a.total)}</option>`; }).join("")}
+            </select></label>` : ""}
+          ${f.modo === "intervalo" ? `<label class="f"><span>De</span><input class="campo" type="date" id="hv-de" value="${esc(f.de)}"></label><label class="f"><span>Até</span><input class="campo" type="date" id="hv-ate" value="${esc(f.ate)}"></label>` : ""}
+          <label class="f"><span>Maleta (revendedora)</span><select id="hv-rev"><option value="">Todas</option>${revs.map((r) => `<option value="${esc(r.id)}" ${f.rev === r.id ? "selected" : ""}>${esc(r.nome)}${r.excluido ? " (excluída)" : ""}</option>`).join("")}</select></label>
+          <label class="f"><span>Situação</span><select id="hv-estado">${[["", "Todas"], ["aberto", "Em aberto"], ["fechado", "Já fechadas"]].map(([k, t]) => `<option value="${k}" ${f.estado === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label class="f"><span>Origem</span><select id="hv-origem">${[["", "Todas"], ["app", "App da revenda"], ["loja", "Loja"], ["fechamento", "No fechamento"]].map(([k, t]) => `<option value="${k}" ${f.origem === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label class="busca vidro hv-busca">${ico("busca")}<input id="hv-busca" type="search" placeholder="Código, produto ou revendedora…" autocomplete="off" spellcheck="false" value="${esc(f.busca)}"></label>
+          ${f.rev || f.estado || f.origem || f.busca ? `<button class="btn fantasma pequeno" id="hv-limpar">${ico("x")}<span>Limpar filtros</span></button>` : ""}
+        </div>
+      </div>
+      <div class="kpis">
+        ${kpi("Vendido", eur(total), `${fmtInt.format(linhas.length)} venda(s)`, "painel", "ouro")}
+        ${kpi("Peças", fmtInt.format(pecas), "vendidas", "diamante")}
+        ${kpi("Lucro", eur(lucro), `gastos ${eur(gastos)}`, "calc")}
+        ${kpi("Parte das revendedoras", eur(parte), `fica para a loja ${eur(total - parte)}`, "pessoas")}
+      </div>
+      <div class="cartao vidro">
+        ${linhas.length ? `<div class="tabela-box hv-tabela"><table class="tabela">
+          <thead><tr><th>Data</th><th>Revendedora</th><th class="m-esc">Código</th><th>Produto</th><th class="c">Qtd.</th><th class="n m-esc">Preço</th><th class="n">Total</th><th class="n m-esc">Lucro</th><th class="n m-esc">Parte rev.</th><th class="m-esc">Origem</th><th>Fechamento</th></tr></thead>
+          <tbody>${mostra.map((x, i) => { const r = revPorId(x.m.revendedorId), c = contas[i];
+            return `<tr><td>${esc(dataHora(x.m.em))}</td>
+              <td><button class="link" data-abrir-rev="${esc(x.m.revendedorId)}">${esc(r ? r.nome : "Revendedor excluído")}</button></td>
+              <td class="cod m-esc">${esc(x.m.codigo || "—")}</td><td>${esc(x.m.nome || "")}</td><td class="c">${fmtInt.format(x.m.qtd)}</td>
+              <td class="n m-esc">${eur(x.m.preco)}</td><td class="n"><b>${eur(c.vendido)}</b></td>
+              <td class="n m-esc ${c.semLucro ? "neg" : ""}">${eur(c.lucro)}</td><td class="n m-esc">${eur(c.parte)}</td>
+              <td class="m-esc"><span class="etiqueta hv-o-${x.origem}">${ROT_ORIGEM[x.origem]}</span></td>
+              <td>${x.a ? `<button class="link" data-fech="${esc(x.a.id)}" title="Ver só este fechamento">${esc(new Date(x.a.em).toLocaleDateString("pt-PT"))}</button>` : `<span class="etiqueta hv-aberto">em aberto</span>`}</td></tr>`; }).join("")}</tbody>
+          <tfoot><tr><td colspan="4">Total</td><td class="c">${fmtInt.format(pecas)}</td><td class="m-esc"></td><td class="n">${eur(total)}</td><td class="n m-esc">${eur(lucro)}</td><td class="n m-esc">${eur(parte)}</td><td class="m-esc"></td><td></td></tr></tfoot>
+        </table></div>
+        ${linhas.length > MAX ? `<p class="nada">A mostrar as ${MAX} mais recentes de ${fmtInt.format(linhas.length)}. Use os filtros ou exporte o CSV para ver todas.</p>` : ""}`
+        : `<p class="nada">Nenhuma venda com estes filtros.</p>`}
+      </div>`;
+    ligarHistoricoVendas(v, meses);
+  }
+
+  function ligarHistoricoVendas(v, meses) {
+    const f = E.hv, re = () => desenharHistoricoVendas();
+    $$("#hv-modo button", v).forEach((b) => b.onclick = () => { f.modo = b.dataset.m; re(); });
+    const sm = $("#hv-mes", v);
+    if (sm) sm.onchange = () => { f.mes = sm.value; re(); };
+    $$("[data-mes]", v).forEach((b) => b.onclick = () => {
+      const [a, m] = f.mes.split("-").map(Number);
+      f.mes = mesChave(new Date(a, m - 1 + Number(b.dataset.mes), 1).getTime()); re();
+    });
+    const sf = $("#hv-fech", v);
+    if (sf) sf.onchange = () => { f.fech = sf.value; re(); };
+    for (const [id, k] of [["#hv-de", "de"], ["#hv-ate", "ate"], ["#hv-rev", "rev"], ["#hv-estado", "estado"], ["#hv-origem", "origem"]]) {
+      const el = $(id, v);
+      if (el) el.onchange = () => { f[k] = el.value; if (k === "rev" && f.modo === "fechamento") f.fech = "aberto"; re(); };
+    }
+    const bu = $("#hv-busca", v);
+    bu.addEventListener("input", debounce(() => { f.busca = bu.value; re(); const n = $("#hv-busca"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250));
+    const li = $("#hv-limpar", v);
+    if (li) li.onclick = () => { Object.assign(f, { rev: "", estado: "", origem: "", busca: "" }); re(); };
+    $$("[data-fech]", v).forEach((b) => b.onclick = () => { f.modo = "fechamento"; f.fech = b.dataset.fech; re(); window.scrollTo(0, 0); });
+    $$("[data-abrir-rev]", v).forEach((b) => b.onclick = () => { E.revSel = b.dataset.abrirRev; irPara("revendedores"); desenharRevendedores(); abrirDetalheRev(true); });
+    $("#hv-csv", v).onclick = () => {
+      const d = ";", cel = (x) => { const s = String(x ?? ""); return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      const num = (n) => String(C.arred(Number(n) || 0, 2)).replace(".", ",");
+      const rot = { app: "app da revenda", loja: "loja", fechamento: "no fechamento" };
+      const out = [["data", "revendedora", "codigo", "produto", "quantidade", "preco_unitario_eur", "total_eur", "gastos_eur", "lucro_eur", "parte_revendedora_eur", "origem", "fechamento"].join(d)];
+      for (const x of vendasFiltradas()) {
+        const r = revPorId(x.m.revendedorId), c = M.contaVenda(x.m, r && r.comissao, gastosDe);
+        out.push([dataHora(x.m.em), r ? r.nome : "", x.m.codigo, x.m.nome, x.m.qtd, num(x.m.preco), num(c.vendido), num(c.gastos), num(c.lucro), num(c.parte), rot[x.origem], x.a ? dataHora(x.a.em) : "em aberto"].map(cel).join(d));
+      }
+      baixarArquivo(`historico-vendas-${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + out.join("\r\n"), "text/csv;charset=utf-8");
+    };
+  }
+
+  /* ========================================================================
    * AJUDA (conteúdo em js/ajuda.js)
    * ===================================================================== */
   function desenharAjuda() {
@@ -3348,6 +3509,7 @@
     $$(".nav-item").forEach((b) => b.classList.toggle("ativo", b.dataset.vista === vista));
     $$(".vista").forEach((s) => s.classList.toggle("ativa", s.id === "vista-" + vista));
     if (vista === "painel") desenharPainel();
+    if (vista === "vendas") { if (!E.hv.mes) E.hv.mes = mesChave(agora()); desenharHistoricoVendas(); }
     if (vista === "config") desenharConfig();
     if (vista === "revendedores") desenharRevendedores();
     if (vista === "ajuda") { desenharAjuda(); Voltar.abrir("ajuda", () => irPara("config")); }
@@ -3405,7 +3567,7 @@
         if (E.gavetaId && !grade.editando()) { e.preventDefault(); return fecharGaveta(); }
       }
       if (!$("#modal-fundo").hidden) return;
-      if (e.altKey && ["1", "2", "3", "4", "5"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "revendedores", "painel", "config", "ajuda"][Number(e.key) - 1]); }
+      if (e.altKey && ["1", "2", "3", "4", "5", "6"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "revendedores", "painel", "config", "ajuda", "vendas"][Number(e.key) - 1]); }
       // Ctrl+N é reservado pelo Chrome (janela nova) — Alt+N funciona sempre
       if (e.altKey && !ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); return E.vista === "revendedores" ? editarRevendedor(null) : novo(); }
       if (!ctrl) return;
