@@ -422,3 +422,54 @@ test("fechamento: vendas do próprio instante entram nesse acerto; conferências
   assert.equal(MAL.ultimoAcerto(movs, rev), 100);
   assert.equal(rev.maleta.a, undefined);   // 3 − 2 − 1 = 0 → sai da maleta
 });
+
+/* ---------- catálogo da fábrica ---------- */
+const FB = require("../js/fabrica.js");
+const CSV_FAB = [
+  "produto_id;sku;tipo;nome_produto;categoria;variacao;preco;peso_g;estoque;imagens",
+  "10;111;ANEL;ANEL LETRA;X;Nº 10;27.0;1;;https://img.ex/f/900/a.webp | https://img.ex/f/900/b.webp",
+  "10;111;ANEL;ANEL LETRA;X;Nº 11;27.0;1;;https://img.ex/f/900/a.webp | https://img.ex/f/900/b.webp",
+  "20;222;BRINCO;\"BRINCO \"\"GOTA\"\"; DOURADO\";X;DOURADO;5.53;1;3;https://img.ex/f/900/c.webp",
+  "20;222;BRINCO;\"BRINCO \"\"GOTA\"\"; DOURADO\";X;PRATA;6.10;1;3;https://img.ex/f/900/c.webp",
+  "30;222;PULSEIRA;PULSEIRA;X;;;;;",
+].join("\r\n");
+
+test("fábrica: CSV agrupa variações por produto_id, preços e imagens; só os campos pedidos", () => {
+  const r = FB.lerCsv(CSV_FAB, "Mari");
+  assert.equal(r.linhas, 5);
+  assert.equal(r.produtos.length, 3);
+  const anel = r.produtos.find((p) => p.pid === "10");
+  assert.deepEqual(Object.keys(anel).sort(), ["id", "imgs", "nome", "origem", "pid", "preco", "sku", "tipo", "variacoes"]);
+  assert.equal(anel.id, "Mari:10"); assert.equal(anel.origem, "Mari"); assert.equal(anel.preco, 27);
+  assert.deepEqual(anel.variacoes, [{ nome: "Nº 10" }, { nome: "Nº 11" }]);
+  assert.equal(anel.imgs.length, 2);
+  const brinco = r.produtos.find((p) => p.pid === "20");
+  assert.equal(brinco.nome, 'BRINCO "GOTA"; DOURADO');
+  assert.equal(brinco.preco, 5.53); assert.equal(brinco.precoMax, 6.1);
+  assert.deepEqual(brinco.variacoes, [{ nome: "DOURADO", preco: 5.53 }, { nome: "PRATA", preco: 6.1 }]);
+  assert.ok(brinco.skuRepetido && r.produtos.find((p) => p.pid === "30").skuRepetido);
+  assert.ok(r.avisos.some((a) => a.includes("SKU")));
+  assert.throws(() => FB.lerCsv("a;b\n1;2", "Mari"), /Faltam colunas/);
+});
+
+test("fábrica: importar encurta links, marca os que saíram e a sincronização fica com a importação mais nova", () => {
+  const l = FB.lerCsv(CSV_FAB, "Mari").produtos;
+  const a = FB.importar(null, "Mari", l, 100);
+  assert.equal(a.novos, 3);
+  assert.equal(a.fabrica.origens.Mari.prefixo, "https://img.ex/f/900/");
+  const anel = a.fabrica.produtos.find((p) => p.pid === "10");
+  assert.deepEqual(anel.imgs, ["a.webp", "b.webp"]);
+  assert.equal(FB.urlImagem(a.fabrica, anel, anel.imgs[1]), "https://img.ex/f/900/b.webp");
+  const b = FB.importar(a.fabrica, "Mari", l.filter((p) => p.pid !== "30"), 200);
+  assert.equal(b.novos, 0); assert.equal(b.atualizados, 0); assert.equal(b.saiu, 1);
+  assert.ok(b.fabrica.produtos.find((p) => p.pid === "30").fora);
+  const outra = FB.importar(b.fabrica, "Outra", l.slice(0, 1).map((p) => Object.assign({}, p, { id: "Outra:10", origem: "Outra" })), 300);
+  assert.equal(outra.fabrica.produtos.filter((p) => p.origem === "Mari").length, 3);
+  assert.deepEqual(FB.fundir(a.fabrica, b.fabrica), { fabrica: b.fabrica, mudouLocal: true, remotoDesatualizado: false });
+  assert.equal(FB.fundir(b.fabrica, a.fabrica).remotoDesatualizado, true);
+  assert.equal(FB.fundir(b.fabrica, undefined).remotoDesatualizado, true);
+  assert.equal(FB.fundir(FB.vazio(), undefined).remotoDesatualizado, false);
+  const pac = S.lerPacote(JSON.stringify(S.montarPacote([], {}, { fabrica: b.fabrica })));
+  assert.equal(pac.fabrica.produtos.length, 3);
+  assert.equal(S.montarPacote([], {}, { fabrica: FB.vazio() }).fabrica, undefined);
+});

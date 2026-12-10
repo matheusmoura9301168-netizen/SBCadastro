@@ -71,8 +71,10 @@
 
   function montarPacote(produtos, config, extra) {
     const x = extra || {};
-    return { app: "SBCadastro", formato: FORMATO, geradoEm: Date.now(), config, produtos,
+    const pac = { app: "SBCadastro", formato: FORMATO, geradoEm: Date.now(), config, produtos,
       revendedores: x.revendedores || [], movimentos: x.movimentos || [] };
+    if (x.fabrica && Array.isArray(x.fabrica.produtos) && x.fabrica.produtos.length) pac.fabrica = x.fabrica; // catálogo das fábricas (js/fabrica.js)
+    return pac;
   }
 
   function lerPacote(json) {

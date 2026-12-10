@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.17.1";
+  const VERSAO = "2.18.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -39,6 +39,9 @@
    * ===================================================================== */
   const PREFS_PADRAO = { tema: "escuro", modoLeve: false, colunas: {}, intervalo: 3, clientId: "", nomeDispositivo: "", ordem: null };
   const E = {
+    fabrica: { origens: {}, produtos: [] }, // catálogo das fábricas (js/fabrica.js)
+    fabIdx: new Map(),
+    fab: { busca: "", origem: "", tipo: "", ordem: "nome", fora: false, limite: 120 }, // filtros da área Fábrica
     produtos: new Map(),     // id → produto (inclui lápides "excluido")
     calc: new Map(),         // id → resultado de calcularPreco
     busca: new Map(),        // id → texto normalizado para pesquisa
@@ -3340,6 +3343,219 @@
   }
 
   /* ========================================================================
+   * FÁBRICA — catálogo dos produtos das fábricas (CSV → js/fabrica.js)
+   * ===================================================================== */
+  const FB = window.SBFabrica;
+  const fmtReal = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+  const precoFab = (p) => (p.preco === null || p.preco === undefined ? "—" : fmtReal.format(p.preco) + (p.precoMax ? " a " + fmtReal.format(p.precoMax) : ""));
+  const imgsFab = (p) => (p.imgs || []).map((i) => FB.urlImagem(E.fabrica, p, i));
+
+  function indexarFabrica() {
+    E.fabIdx = new Map();
+    for (const p of E.fabrica.produtos) E.fabIdx.set(p.id, { txt: semAcento([p.nome, p.tipo, (p.variacoes || []).map((v) => v.nome).join(" ")].join(" ")), sku: String(p.sku || ""), pid: String(p.pid || "") });
+  }
+
+  /** Números curtos ("10") só casam com o número inteiro no nome ou com o começo do SKU — senão quase todos os SKUs casariam. */
+  function casaTermoFab(ix, t) {
+    if (/^\d+$/.test(t)) return ix.sku.startsWith(t) || (t.length >= 4 && ix.sku.includes(t)) || ix.pid === t || new RegExp("(^|\\D)" + t + "(\\D|$)").test(ix.txt);
+    return ix.txt.includes(t) || ix.sku.toLowerCase().includes(t);
+  }
+
+  function fabricaFiltrada() {
+    const f = E.fab, termos = semAcento(f.busca).split(/\s+/).filter(Boolean);
+    const soDigitos = /^\d+$/.test(f.busca.trim());
+    const out = E.fabrica.produtos.filter((p) => {
+      if (f.origem && p.origem !== f.origem) return false;
+      if (f.tipo && p.tipo !== f.tipo) return false;
+      if (p.fora && !f.fora) return false;
+      if (termos.length) { const ix = E.fabIdx.get(p.id); if (!ix || !termos.every((x) => casaTermoFab(ix, x))) return false; }
+      return true;
+    });
+    const pr = (p) => (p.preco === null || p.preco === undefined ? Infinity : p.preco);
+    const ord = { nome: (a, b) => colator.compare(a.nome, b.nome), sku: (a, b) => colator.compare(a.sku, b.sku),
+      menor: (a, b) => pr(a) - pr(b) || colator.compare(a.nome, b.nome), maior: (a, b) => (pr(b) === Infinity ? -1 : pr(b)) - (pr(a) === Infinity ? -1 : pr(a)) || colator.compare(a.nome, b.nome),
+      tipo: (a, b) => colator.compare(a.tipo, b.tipo) || colator.compare(a.nome, b.nome) }[f.ordem] || ((a, b) => colator.compare(a.nome, b.nome));
+    out.sort(ord);
+    // pesquisa por SKU exato (ou começo do SKU) aparece primeiro
+    if (soDigitos) { const q = f.busca.trim(); out.sort((a, b) => (b.sku === q) - (a.sku === q) || (b.sku.startsWith(q)) - (a.sku.startsWith(q))); }
+    return out;
+  }
+
+  function desenharFabrica() {
+    const v = $("#vista-fabrica"), f = E.fab, fab = E.fabrica;
+    const origens = Object.keys(fab.origens || {}).sort(colator.compare);
+    const total = fab.produtos.filter((p) => !p.fora).length;
+    const lista = total ? fabricaFiltrada() : [];
+    const contTipos = new Map();
+    for (const p of fab.produtos) if ((!f.origem || p.origem === f.origem) && (!p.fora || f.fora)) contTipos.set(p.tipo, (contTipos.get(p.tipo) || 0) + 1);
+    const tipos = [...contTipos.keys()].filter(Boolean).sort(colator.compare);
+    const mostra = lista.slice(0, f.limite);
+    const ult = origens.map((o) => `${esc(o)}: ${fmtInt.format(fab.origens[o].n || 0)} produtos · importado ${esc(quando(fab.origens[o].importadoEm))}`).join(" · ");
+    v.innerHTML = `
+      <header class="topo"><div class="titulo"><h1>Fábrica</h1><p>${total ? ult : "Catálogo dos produtos das fábricas"}</p></div>
+        <div class="grupo">
+          <button class="btn" id="fb-csv" ${lista.length ? "" : "disabled"} title="Exporta a lista filtrada (SKU, nome, tipo, preço, variações e links das imagens)">${ico("exportar")}<span>Exportar CSV</span></button>
+          <button class="btn ouro" id="fb-importar">${ico("importar")}<span>Importar CSV da fábrica</span></button></div></header>
+      ${total ? `<div class="cartao vidro fb-filtros">
+        <label class="busca vidro fb-busca">${ico("busca")}<input id="fb-busca" type="search" placeholder="SKU (código da fábrica) ou nome do produto…" autocomplete="off" spellcheck="false" value="${esc(f.busca)}" inputmode="search"></label>
+        <div class="fb-linha">
+          ${origens.length > 1 ? `<label class="f"><span>Origem</span><select id="fb-origem"><option value="">Todas</option>${origens.map((o) => `<option ${f.origem === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>` : ""}
+          <label class="f"><span>Tipo</span><select id="fb-tipo"><option value="">Todos (${fmtInt.format([...contTipos.values()].reduce((s, n) => s + n, 0))})</option>${tipos.map((t) => `<option value="${esc(t)}" ${f.tipo === t ? "selected" : ""}>${esc(t)} (${contTipos.get(t)})</option>`).join("")}</select></label>
+          <label class="f"><span>Ordenar</span><select id="fb-ordem">${[["nome", "Nome"], ["sku", "SKU"], ["tipo", "Tipo"], ["menor", "Menor preço"], ["maior", "Maior preço"]].map(([k, t]) => `<option value="${k}" ${f.ordem === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          ${fab.produtos.some((p) => p.fora) ? `<label class="check fb-fora"><input type="checkbox" id="fb-fora" ${f.fora ? "checked" : ""}><span>Mostrar os que saíram da fábrica</span></label>` : ""}
+          <span class="fb-conta">${fmtInt.format(lista.length)} produto(s)</span>
+        </div></div>
+      ${lista.length ? `<div class="fb-grade">${mostra.map((p) => { const im = imgsFab(p);
+        return `<button class="fb-card vidro${p.fora ? " fb-saiu" : ""}" data-fb="${esc(p.id)}">
+          <span class="fb-img">${im[0] ? `<img src="${esc(im[0])}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ico("foto")}${im.length > 1 ? `<i>${im.length}</i>` : ""}</span>
+          <span class="fb-nome">${esc(p.nome || "(sem nome)")}</span>
+          <span class="fb-sku">SKU <b>${esc(p.sku || "—")}</b>${p.skuRepetido ? ` <em title="Este SKU aparece em mais de um produto da fábrica">repetido</em>` : ""}</span>
+          <span class="fb-rodape"><span class="etiqueta">${esc(p.tipo || "—")}</span><b class="fb-preco">${esc(precoFab(p))}</b></span>
+          ${(p.variacoes || []).length ? `<span class="fb-var">${p.variacoes.length === 1 ? esc(p.variacoes[0].nome) : `${p.variacoes.length} variações`}</span>` : ""}
+          ${origens.length > 1 ? `<span class="fb-origem">${esc(p.origem)}</span>` : ""}${p.fora ? `<span class="fb-origem fb-o-saiu">saiu da fábrica</span>` : ""}
+        </button>`; }).join("")}</div>
+        ${lista.length > mostra.length ? `<div class="fb-mais"><button class="btn" id="fb-mais">Mostrar mais (${fmtInt.format(lista.length - mostra.length)} restantes)</button></div>` : ""}`
+      : `<p class="nada cartao vidro">Nenhum produto encontrado.</p>`}`
+      : `<div class="cartao vidro fb-vazio">${ico("caminhao")}<h2>Ainda não há catálogo da fábrica</h2>
+          <p>Importe o CSV que tirou do site da fábrica. Do arquivo usamos só: <b>SKU</b> (o nosso código do fabricante), <b>nome</b>, <b>tipo</b>, <b>preço</b> (R$), <b>variações</b>, <b>imagens</b> e o <b>ID do produto</b>. A lista fica guardada no Drive e passa para os outros PCs.</p>
+          <button class="btn ouro" id="fb-importar2">${ico("importar")}<span>Importar CSV da fábrica</span></button></div>`}`;
+    ligarFabrica(v, lista);
+  }
+
+  function ligarFabrica(v, lista) {
+    const f = E.fab, re = () => desenharFabrica();
+    $("#fb-importar", v).onclick = importarCsvFabrica;
+    if ($("#fb-importar2", v)) $("#fb-importar2", v).onclick = importarCsvFabrica;
+    $("#fb-csv", v).onclick = () => exportarCsvFabrica(lista);
+    const bu = $("#fb-busca", v);
+    if (bu) bu.addEventListener("input", debounce(() => { f.busca = bu.value; f.limite = 120; re(); const n = $("#fb-busca"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 220));
+    for (const [id, k] of [["#fb-origem", "origem"], ["#fb-tipo", "tipo"], ["#fb-ordem", "ordem"]]) { const el = $(id, v); if (el) el.onchange = () => { f[k] = el.value; f.limite = 120; re(); }; }
+    const fo = $("#fb-fora", v); if (fo) fo.onchange = () => { f.fora = fo.checked; re(); };
+    const ma = $("#fb-mais", v);
+    if (ma) {
+      ma.onclick = () => { const y = v.scrollTop, wy = window.scrollY; f.limite += 120; re(); v.scrollTop = y; window.scrollTo(0, wy); };
+      // carrega mais sozinho ao chegar ao fim da lista
+      if ("IntersectionObserver" in window) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); ma.click(); } }, { rootMargin: "600px" }); io.observe(ma); }
+    }
+    $$("[data-fb]", v).forEach((b) => b.onclick = () => abrirFichaFabrica(b.dataset.fb));
+    $$(".fb-img img", v).forEach((i) => i.onerror = () => { i.replaceWith(document.createRange().createContextualFragment(ico("foto"))); });
+  }
+
+  function textoFichaFabrica(p) {
+    return [p.nome, `SKU (cód. fábrica): ${p.sku || "—"}`, `Tipo: ${p.tipo || "—"}`, `Preço: ${precoFab(p)}`,
+      (p.variacoes || []).length ? `Variações: ${p.variacoes.map((x) => x.nome + (x.preco != null ? ` (${fmtReal.format(x.preco)})` : "")).join(", ")}` : "",
+      `Origem: ${p.origem}`, `ID do produto: ${p.pid || "—"}`, ...imgsFab(p).map((u, i) => `Imagem ${i + 1}: ${u}`)].filter(Boolean).join("\n");
+  }
+
+  function abrirFichaFabrica(id) {
+    const p = E.fabrica.produtos.find((x) => x.id === id);
+    if (!p) return;
+    const im = imgsFab(p), base = FB.nomeArquivo(`${p.sku || p.pid}-${p.nome}`);
+    const lojaIgual = p.sku ? vivos().filter((x) => String(x.codigo_fabri || "").trim() === p.sku) : [];
+    const el = abrirModal({ titulo: p.nome || "Produto da fábrica", icone: "caminhao", largo: true, corpoHtml: `
+      <div class="fb-ficha">
+        <div class="fb-galeria">
+          <div class="fb-grande">${im[0] ? `<img id="fb-grande" src="${esc(im[0])}" alt="" referrerpolicy="no-referrer">` : `<span class="nada">Sem imagem</span>`}</div>
+          ${im.length > 1 ? `<div class="fb-minis">${im.map((u, i) => `<button class="fb-mini${i ? "" : " ativo"}" data-i="${i}"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>`).join("")}</div>` : ""}
+          ${im.length ? `<div class="fb-baixar">
+            <a class="btn pequeno" id="fb-baixar-img" href="${esc(im[0])}" download="${esc(base)}-1.webp" target="_blank" rel="noopener noreferrer">${ico("exportar")}<span>Baixar esta imagem</span></a>
+            <span class="ajuda">Abre a imagem (WebP) noutra aba se o navegador não a descarregar direto: aí clique com o botão direito — ou toque e segure no telemóvel — e escolha <b>Guardar imagem</b>.</span></div>` : ""}
+        </div>
+        <dl class="fb-dados">
+          <dt>SKU (cód. fábrica)</dt><dd><b class="fb-cod">${esc(p.sku || "—")}</b>${p.sku ? ` <button class="btn-ico" data-copiar="${esc(p.sku)}" title="Copiar SKU">${ico("copiar")}</button>` : ""}${p.skuRepetido ? ` <span class="etiqueta">repetido noutro produto</span>` : ""}</dd>
+          <dt>Tipo</dt><dd>${esc(p.tipo || "—")}</dd>
+          <dt>Preço (fábrica)</dt><dd><b class="fb-preco">${esc(precoFab(p))}</b></dd>
+          ${(p.variacoes || []).length ? `<dt>Variações</dt><dd><div class="fb-vars">${p.variacoes.map((x) => `<span class="etiqueta">${esc(x.nome)}${x.preco != null ? ` · ${esc(fmtReal.format(x.preco))}` : ""}</span>`).join("")}</div></dd>` : ""}
+          <dt>Origem</dt><dd>${esc(p.origem)}${p.fora ? ` <span class="etiqueta fb-o-saiu">já não vem no CSV da fábrica</span>` : ""}</dd>
+          <dt>ID do produto</dt><dd>${esc(p.pid || "—")}</dd>
+          ${lojaIgual.length ? `<dt>Na loja</dt><dd>${lojaIgual.map((x) => `<button class="link" data-loja="${esc(x.id)}">${esc(x.nome)}</button> · estoque ${fmtInt.format(Math.max(0, x.quantidade || 0))}`).join("<br>")}</dd>` : ""}
+        </dl>
+      </div>`,
+      botoes: [{ texto: "Copiar informações", classe: "fantasma", acao: async () => { await copiarTexto(textoFichaFabrica(p)); toast("Informações copiadas", "ok"); return false; } },
+        { texto: "Baixar ficha (PDF)", classe: "ouro", acao: () => { imprimirFichasFabrica([p]); return false; } }] });
+    let atual = 0;
+    $$(".fb-mini", el).forEach((b) => b.onclick = () => {
+      atual = Number(b.dataset.i);
+      $("#fb-grande", el).src = im[atual];
+      const a = $("#fb-baixar-img", el); a.href = im[atual]; a.download = `${base}-${atual + 1}.webp`;
+      $$(".fb-mini", el).forEach((x) => x.classList.toggle("ativo", x === b));
+    });
+    $$("[data-copiar]", el).forEach((b) => b.onclick = async () => { await copiarTexto(b.dataset.copiar); toast("SKU copiado", "ok"); });
+    $$("[data-loja]", el).forEach((b) => b.onclick = () => { fecharModal(); irPara("produtos"); abrirGaveta(b.dataset.loja); });
+  }
+
+  async function copiarTexto(t) {
+    try { await navigator.clipboard.writeText(t); }
+    catch (_) { const a = document.createElement("textarea"); a.value = t; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); }
+  }
+
+  /** Ficha(s) para imprimir ou guardar em PDF, com todas as imagens e as informações. */
+  function imprimirFichasFabrica(lista) {
+    const html = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>${esc(lista.length === 1 ? `${lista[0].sku} - ${lista[0].nome}` : "Produtos da fábrica")}</title><style>
+      body{font:12px/1.45 "Segoe UI",system-ui,sans-serif;color:#111;margin:24px}
+      header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:2px solid #b48a22;padding-bottom:10px;margin-bottom:14px}
+      header .logo{height:56px;order:2} h1{font:600 22px Georgia,serif;margin:0;color:#8a6812} header p{margin:0;color:#555}
+      .ficha{break-inside:avoid;border-bottom:1px solid #e5dfd0;padding:12px 0 16px;margin-bottom:6px} h2{font:600 16px Georgia,serif;margin:0 0 8px}
+      .imgs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0} .imgs img{width:${lista.length === 1 ? "220px" : "120px"};height:${lista.length === 1 ? "220px" : "120px"};object-fit:cover;border-radius:8px;border:1px solid #e5dfd0}
+      dl{display:grid;grid-template-columns:150px 1fr;gap:3px 12px;margin:0} dt{color:#666} dd{margin:0} .cod{font-family:Consolas,monospace;font-weight:600}
+      @page{margin:12mm}</style></head><body>
+      <header><img class="logo" src="${LOGO_IMPRESSAO()}" alt="Santa Beleza"><div><h1>${lista.length === 1 ? "Ficha do produto da fábrica" : "Produtos da fábrica"}</h1><p>${esc(dataHora(agora()))}</p></div></header>
+      ${lista.map((p) => `<div class="ficha"><h2>${esc(p.nome)}</h2>
+        <div class="imgs">${imgsFab(p).map((u) => `<img src="${esc(u)}" alt="" referrerpolicy="no-referrer">`).join("")}</div>
+        <dl><dt>SKU (cód. fábrica)</dt><dd class="cod">${esc(p.sku || "—")}</dd><dt>Tipo</dt><dd>${esc(p.tipo || "—")}</dd><dt>Preço (fábrica)</dt><dd>${esc(precoFab(p))}</dd>
+        ${(p.variacoes || []).length ? `<dt>Variações</dt><dd>${esc(p.variacoes.map((x) => x.nome + (x.preco != null ? ` (${fmtReal.format(x.preco)})` : "")).join(", "))}</dd>` : ""}
+        <dt>Origem</dt><dd>${esc(p.origem)}</dd><dt>ID do produto</dt><dd>${esc(p.pid || "—")}</dd></dl></div>`).join("")}
+      </body></html>`;
+    imprimirHtml(html);
+  }
+
+  function exportarCsvFabrica(lista) {
+    const d = ";", cel = (x) => { const s = String(x ?? ""); return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const num = (n) => (n === null || n === undefined ? "" : String(n).replace(".", ","));
+    const out = [["origem", "produto_id", "sku", "nome_produto", "tipo", "preco_rs", "preco_max_rs", "variacoes", "imagens"].join(d)];
+    for (const p of lista) out.push([p.origem, p.pid, p.sku, p.nome, p.tipo, num(p.preco), num(p.precoMax), (p.variacoes || []).map((x) => x.nome).join(" | "), imgsFab(p).join(" | ")].map(cel).join(d));
+    baixarArquivo(`fabrica-${new Date().toISOString().slice(0, 10)}.csv`, "﻿" + out.join("\r\n"), "text/csv;charset=utf-8");
+  }
+
+  async function importarCsvFabrica() {
+    const file = await escolherArquivo(".csv,text/csv");
+    if (!file) return;
+    let texto;
+    try { texto = await lerTexto(file); } catch (err) { return toast(err.message, "erro"); }
+    const origens = Object.keys(E.fabrica.origens || {});
+    const el = abrirModal({ titulo: "Importar CSV da fábrica", icone: "importar", corpoHtml: `
+      <p>Arquivo: <b>${esc(file.name)}</b></p>
+      <label class="f"><span>Origem (de que fábrica é este catálogo)</span><input class="campo" id="fb-imp-origem" maxlength="40" value="${esc(origens[0] || "Mari")}" list="fb-imp-origens">
+        <datalist id="fb-imp-origens">${origens.map((o) => `<option value="${esc(o)}">`).join("")}</datalist></label>
+      <div id="fb-imp-resumo" class="fb-resumo"></div>`,
+      botoes: [{ texto: "Cancelar", classe: "fantasma" }, { texto: "Importar", classe: "ouro", acao: async (m) => {
+        const origem = $("#fb-imp-origem", m).value.trim();
+        if (!origem) throw new Error("Escreva a origem (ex.: Mari).");
+        const lidos = FB.lerCsv(texto, origem);
+        if (!lidos.produtos.length) throw new Error("Nenhum produto no CSV.");
+        const r = FB.importar(E.fabrica, origem, lidos.produtos, agora());
+        E.fabrica = r.fabrica; indexarFabrica();
+        await DB.gravarMeta("fabrica", E.fabrica);
+        Sync.marcarSujo();
+        E.fab.origem = ""; E.fab.limite = 120;
+        desenharFabrica();
+        toast(`${origem}: ${fmtInt.format(lidos.produtos.length)} produtos · ${fmtInt.format(r.novos)} novos, ${fmtInt.format(r.atualizados)} atualizados${r.saiu ? `, ${fmtInt.format(r.saiu)} saíram` : ""}`, "ok");
+      } }] });
+    const resumo = () => {
+      const origem = $("#fb-imp-origem", el).value.trim() || "?";
+      try {
+        const l = FB.lerCsv(texto, origem), r = FB.importar(E.fabrica, origem, l.produtos, agora());
+        $("#fb-imp-resumo", el).innerHTML = `<p><b>${fmtInt.format(l.produtos.length)}</b> produtos (${fmtInt.format(l.linhas)} linhas: cada variação vem numa linha).
+          ${E.fabrica.origens && E.fabrica.origens[origem] ? `Em relação ao catálogo atual de <b>${esc(origem)}</b>: ${fmtInt.format(r.novos)} novos, ${fmtInt.format(r.atualizados)} atualizados, ${fmtInt.format(r.saiu)} saíram (ficam marcados, não se apagam).` : "Origem nova."}</p>
+          <p class="ajuda">Usamos só SKU, nome, tipo, preço (R$), variações, imagens e ID do produto; as outras colunas são ignoradas.</p>
+          ${l.avisos.length ? `<div class="aviso info">${ico("alerta")}<span>${l.avisos.map(esc).join("<br>")}</span></div>` : ""}`;
+      } catch (err) { $("#fb-imp-resumo", el).innerHTML = `<div class="aviso">${ico("alerta")}<span>${esc(err.message)}</span></div>`; }
+    };
+    $("#fb-imp-origem", el).addEventListener("input", debounce(resumo, 300));
+    resumo();
+  }
+
+  /* ========================================================================
    * AJUDA (conteúdo em js/ajuda.js)
    * ===================================================================== */
   function desenharAjuda() {
@@ -3704,7 +3920,7 @@
   }
 
   function exportarJSON() {
-    const pac = SC.montarPacote([...E.produtos.values()], E.config, { revendedores: [...E.revendedores.values()], movimentos: [...E.movimentos.values()] });
+    const pac = SC.montarPacote([...E.produtos.values()], E.config, { revendedores: [...E.revendedores.values()], movimentos: [...E.movimentos.values()], fabrica: E.fabrica });
     baixarArquivo(`sbcadastro-copia-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(pac), "application/json");
     toast("Cópia completa exportada", "ok");
   }
@@ -3728,6 +3944,7 @@
       .concat(revVivos().filter((r) => !idsRev.has(r.id)).map((r) => Object.assign({}, r, { excluido: true }))));
     await gravarColecao("movimentos", pac.movimentos.filter((m) => !E.movimentos.has(m.id)).map((m) => Object.assign({}, m)));
     if (pac.config) await salvarConfig(Object.assign({}, configPadrao(), pac.config));
+    if (pac.fabrica && Array.isArray(pac.fabrica.produtos)) { E.fabrica = Object.assign(SBFabrica.vazio(), pac.fabrica, { origens: Object.fromEntries(Object.entries(pac.fabrica.origens || {}).map(([k, o]) => [k, Object.assign({}, o, { importadoEm: agora() })])) }); indexarFabrica(); await DB.gravarMeta("fabrica", E.fabrica); }
     reindexarTudo(); montarFiltroCategorias();
     await confirmarMudancas(lista, "restaurar cópia");
     toast("Cópia restaurada", "ok", { texto: "Desfazer", fn: desfazer });
@@ -3859,6 +4076,15 @@
             remotoExtra = remotoExtra || f.remotoDesatualizado;
             extra[nome] = f.produtos;
           }
+          // catálogo das fábricas: vence a importação mais recente
+          const ff = SBFabrica.fundir(E.fabrica, remoto && remoto.fabrica);
+          if (ff.mudouLocal) {
+            E.fabrica = Object.assign(SBFabrica.vazio(), ff.fabrica); indexarFabrica();
+            await DB.gravarMeta("fabrica", E.fabrica);
+            if (E.vista === "fabrica") desenharFabrica();
+          }
+          extra.fabrica = E.fabrica;
+          remotoExtra = remotoExtra || ff.remotoDesatualizado;
           if (recebidosRev) recalcularMaletas();
           recebidos += recebidosRev;
           if (fc.mudouLocal) { E.config = Object.assign(configPadrao(), fc.config); await DB.gravarMeta("config", E.config); montarFiltroCategorias(); }
@@ -3931,6 +4157,7 @@
     if (vista === "painel") desenharPainel();
     if (vista === "vendas") { if (!E.hv.mes) E.hv.mes = mesChave(agora()); desenharHistoricoVendas(); }
     if (vista === "config") desenharConfig();
+    if (vista === "fabrica") desenharFabrica();
     if (vista === "revendedores") desenharRevendedores();
     if (vista === "ajuda") { desenharAjuda(); Voltar.abrir("ajuda", () => irPara("config")); }
     else Voltar.fechou("ajuda");
@@ -3987,7 +4214,7 @@
         if (E.gavetaId && !grade.editando()) { e.preventDefault(); return fecharGaveta(); }
       }
       if (!$("#modal-fundo").hidden) return;
-      if (e.altKey && ["1", "2", "3", "4", "5", "6"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "revendedores", "painel", "config", "ajuda", "vendas"][Number(e.key) - 1]); }
+      if (e.altKey && ["1", "2", "3", "4", "5", "6", "7"].includes(e.key)) { e.preventDefault(); return irPara(["produtos", "revendedores", "painel", "config", "ajuda", "vendas", "fabrica"][Number(e.key) - 1]); }
       // Ctrl+N é reservado pelo Chrome (janela nova) — Alt+N funciona sempre
       if (e.altKey && !ctrl && e.key.toLowerCase() === "n") { e.preventDefault(); return E.vista === "revendedores" ? editarRevendedor(null) : novo(); }
       if (!ctrl) return;
@@ -4023,6 +4250,8 @@
     definirTema(E.prefs.tema);
 
     E.config = Object.assign(configPadrao(), await DB.lerMeta("config", {}));
+    E.fabrica = Object.assign(SBFabrica.vazio(), await DB.lerMeta("fabrica", {}));
+    indexarFabrica();
     const lista = await DB.todosProdutos();
     for (const p of lista) E.produtos.set(p.id, p);
     for (const r of await DB.todos("revendedores")) E.revendedores.set(r.id, r);
