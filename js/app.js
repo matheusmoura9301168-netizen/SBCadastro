@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const C = window.SBCalc, CSV = window.SBCSV, SC = window.SBSyncCore, DB = window.SBDB, Drive = window.SBDrive, M = window.SBMaleta, P = window.SBPortal;
-  const VERSAO = "2.18.0";
+  const VERSAO = "2.19.0";
 
   /* ========================================================================
    * UTILITÁRIOS
@@ -42,6 +42,8 @@
     fabrica: { origens: {}, produtos: [] }, // catálogo das fábricas (js/fabrica.js)
     fabIdx: new Map(),
     fab: { busca: "", origem: "", tipo: "", ordem: "nome", fora: false, limite: 120 }, // filtros da área Fábrica
+    fabSku: new Map(),       // SKU (maiúsculas) → produtos da fábrica
+    fabPonte: null,
     produtos: new Map(),     // id → produto (inclui lápides "excluido")
     calc: new Map(),         // id → resultado de calcularPreco
     busca: new Map(),        // id → texto normalizado para pesquisa
@@ -2134,6 +2136,7 @@
           ${campo("codigo_red", "Código RED")}
           <label class="f"><span>Categoria</span><select data-campo="tipo">${E.config.categorias.concat(E.config.categorias.includes(p.tipo) ? [] : [p.tipo])
             .map((x) => `<option ${x === p.tipo ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+          <div class="f largo fb-assoc" id="g-fab">${htmlAssocGaveta(p)}</div>
         </div>
         <h3 class="titulo-sec">Preço</h3>
         <div class="form">
@@ -2152,8 +2155,15 @@
         <button class="btn" data-g="duplicar">${ico("copiar")}<span>Duplicar</span></button>
         <button class="btn perigo" data-g="excluir">${ico("lixo")}<span>Excluir</span></button>
       </div>`;
+    ligarAssocGaveta(g);
     $$("[data-campo]", g).forEach((inp) => {
       inp.addEventListener("input", () => previsaoGaveta(g));
+      // ao escrever o código interno, o Cód. fabricante ou o RED, mostra logo se está no catálogo da fábrica
+      if (["codigo", "codigo_fabri", "codigo_red"].includes(inp.dataset.campo)) inp.addEventListener("input", () => {
+        const val = (k) => { const el = $(`[data-campo="${k}"]`, g); return el ? el.value : ""; };
+        const caixa = $("#g-fab", g);
+        if (caixa) { caixa.innerHTML = htmlAssocGaveta({ codigo: val("codigo"), codigo_fabri: val("codigo_fabri"), codigo_red: val("codigo_red") }); ligarAssocGaveta(g); }
+      });
       inp.addEventListener("change", () => {
         const atual = E.produtos.get(E.gavetaId);
         try {
@@ -2336,6 +2346,37 @@
       if (Drive.temToken()) Drive.apagarFoto(id);
     },
   };
+
+  /**
+   * Na ficha do produto da loja: o Cód. fabricante e o Código RED estão no catálogo da fábrica (SKU)?
+   * Só informa — não impede usar nenhum código.
+   */
+  function htmlAssocGaveta(p) {
+    const tit = `<span>Catálogo da fábrica${chaveCod(p.codigo) ? ` · cód. interno <b class="fb-cod">${esc(String(p.codigo).trim())}</b>` : ""}</span>`;
+    if (!E.fabrica.produtos.length) return `${tit}<div class="fb-assoc-caixa fb-assoc-nada">${ico("caminhao")}<span>O catálogo da fábrica ainda não foi importado (menu <b>Fábrica</b>).</span></div>`;
+    const a = associacaoFabrica(p);
+    if (!a.cods.length) return `${tit}<div class="fb-assoc-caixa fb-assoc-nada">${ico("alerta")}<span>Sem Cód. fabricante nem Código RED: este produto não tem associação com os registos da fábrica.</span></div>`;
+    const linhas = a.cods.map((c) => `<li>${esc(c.rot)} <b class="fb-cod">${esc(c.valor)}</b> → ${c.achados.length
+      ? `<span class="fb-ok">${ico("check")}registado no catálogo da fábrica</span>`
+      : `<span class="fb-nao">não tem associação com os registos da fábrica</span>`}</li>`).join("");
+    const achados = a.achados.map((f) => { const im = imgsFab(f)[0];
+      return `<button class="fb-assoc-item" data-abrir-fab="${esc(f.id)}" title="Abrir na área Fábrica">
+        <span class="fb-assoc-img">${im ? `<img src="${esc(im)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ico("foto")}</span>
+        <span class="fb-assoc-txt"><b>${esc(f.nome || "(sem nome)")}</b><small>Fábrica <b>${esc(f.origem)}</b> · SKU <b class="fb-cod">${esc(f.sku)}</b> · ID ${esc(f.pid || "—")} · ${esc(f.tipo || "")} · ${esc(precoFab(f))}${f.fora ? " · saiu da fábrica" : ""}</small></span>
+        <em>Abrir na Fábrica ${ico("abrir")}</em></button>`; }).join("");
+    return `${tit}<div class="fb-assoc-caixa${a.achados.length ? " fb-assoc-sim" : " fb-assoc-nada"}"><ul>${linhas}</ul>${achados}</div>`;
+  }
+
+  function ligarAssocGaveta(g) {
+    $$("[data-abrir-fab]", g).forEach((b) => b.onclick = () => {
+      const f = E.fabrica.produtos.find((x) => x.id === b.dataset.abrirFab);
+      if (!f) return;
+      Object.assign(E.fab, { busca: f.sku, origem: "", tipo: "", fora: !!f.fora, limite: 120 });
+      irPara("fabrica");
+      if (E.vista === "fabrica") desenharFabrica();
+      abrirFichaFabrica(f.id);
+    });
+  }
 
   function previsaoGaveta(g) {
     let p = E.produtos.get(E.gavetaId);
@@ -3350,7 +3391,27 @@
   const precoFab = (p) => (p.preco === null || p.preco === undefined ? "—" : fmtReal.format(p.preco) + (p.precoMax ? " a " + fmtReal.format(p.precoMax) : ""));
   const imgsFab = (p) => (p.imgs || []).map((i) => FB.urlImagem(E.fabrica, p, i));
 
+  const chaveCod = (c) => String(c == null ? "" : c).trim().toUpperCase();
+  /** Produtos da fábrica com este SKU (comparação exata, sem diferença de maiúsculas). */
+  const fabPorSku = (c) => (chaveCod(c) && E.fabSku.get(chaveCod(c))) || [];
+
+  /** Associação de um produto da loja com o catálogo da fábrica: o Cód. fabr. e o Código RED são comparados com o SKU. */
+  function associacaoFabrica(p) {
+    const cods = [["Cód. fabricante", p.codigo_fabri], ["Código RED", p.codigo_red]]
+      .filter(([, v]) => chaveCod(v)).map(([rot, v]) => ({ rot, valor: String(v).trim(), achados: fabPorSku(v) }));
+    const vistos = new Set(), achados = [];
+    for (const c of cods) for (const f of c.achados) if (!vistos.has(f.id)) { vistos.add(f.id); achados.push(f); }
+    return { cods, achados };
+  }
+
   function indexarFabrica() {
+    E.fabSku = new Map();
+    for (const p of E.fabrica.produtos) {
+      const k = chaveCod(p.sku); if (!k) continue;
+      if (!E.fabSku.has(k)) E.fabSku.set(k, []);
+      E.fabSku.get(k).push(p);
+    }
+    for (const l of E.fabSku.values()) l.sort((a, b) => (a.fora ? 1 : 0) - (b.fora ? 1 : 0));
     E.fabIdx = new Map();
     for (const p of E.fabrica.produtos) E.fabIdx.set(p.id, { txt: semAcento([p.nome, p.tipo, (p.variacoes || []).map((v) => v.nome).join(" ")].join(" ")), sku: String(p.sku || ""), pid: String(p.pid || "") });
   }
@@ -3361,13 +3422,28 @@
     return ix.txt.includes(t) || ix.sku.toLowerCase().includes(t);
   }
 
+  /**
+   * Ponte "código interno da loja → catálogo da fábrica": se o que se escreveu é exatamente o código
+   * interno de produto(s) da loja, procura o Cód. fabr. e o Código RED deles no SKU da fábrica.
+   */
+  function ponteCodigoInterno(q) {
+    const k = chaveCod(q);
+    if (!k || /\s/.test(k)) return null;
+    const loja = vivos().filter((p) => chaveCod(p.codigo) === k);
+    if (!loja.length) return null;
+    return { codigo: q.trim(), loja: loja.map((p) => Object.assign({ p }, associacaoFabrica(p))) };
+  }
+
   function fabricaFiltrada() {
     const f = E.fab, termos = semAcento(f.busca).split(/\s+/).filter(Boolean);
     const soDigitos = /^\d+$/.test(f.busca.trim());
+    const ponte = E.fabPonte = ponteCodigoInterno(f.busca);
+    const daPonte = new Set(ponte ? ponte.loja.flatMap((x) => x.achados.map((a) => a.id)) : []);
     const out = E.fabrica.produtos.filter((p) => {
       if (f.origem && p.origem !== f.origem) return false;
       if (f.tipo && p.tipo !== f.tipo) return false;
-      if (p.fora && !f.fora) return false;
+      if (p.fora && !f.fora && !daPonte.has(p.id)) return false;
+      if (daPonte.has(p.id)) return true;
       if (termos.length) { const ix = E.fabIdx.get(p.id); if (!ix || !termos.every((x) => casaTermoFab(ix, x))) return false; }
       return true;
     });
@@ -3378,6 +3454,8 @@
     out.sort(ord);
     // pesquisa por SKU exato (ou começo do SKU) aparece primeiro
     if (soDigitos) { const q = f.busca.trim(); out.sort((a, b) => (b.sku === q) - (a.sku === q) || (b.sku.startsWith(q)) - (a.sku.startsWith(q))); }
+    // os encontrados pelo código interno da loja vêm primeiro
+    if (daPonte.size) out.sort((a, b) => daPonte.has(b.id) - daPonte.has(a.id));
     return out;
   }
 
@@ -3397,7 +3475,7 @@
           <button class="btn" id="fb-csv" ${lista.length ? "" : "disabled"} title="Exporta a lista filtrada (SKU, nome, tipo, preço, variações e links das imagens)">${ico("exportar")}<span>Exportar CSV</span></button>
           <button class="btn ouro" id="fb-importar">${ico("importar")}<span>Importar CSV da fábrica</span></button></div></header>
       ${total ? `<div class="cartao vidro fb-filtros">
-        <label class="busca vidro fb-busca">${ico("busca")}<input id="fb-busca" type="search" placeholder="SKU (código da fábrica) ou nome do produto…" autocomplete="off" spellcheck="false" value="${esc(f.busca)}" inputmode="search"></label>
+        <label class="busca vidro fb-busca">${ico("busca")}<input id="fb-busca" type="search" placeholder="SKU, nome ou código interno da loja…" autocomplete="off" spellcheck="false" value="${esc(f.busca)}" inputmode="search"></label>
         <div class="fb-linha">
           ${origens.length > 1 ? `<label class="f"><span>Origem</span><select id="fb-origem"><option value="">Todas</option>${origens.map((o) => `<option ${f.origem === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>` : ""}
           <label class="f"><span>Tipo</span><select id="fb-tipo"><option value="">Todos (${fmtInt.format([...contTipos.values()].reduce((s, n) => s + n, 0))})</option>${tipos.map((t) => `<option value="${esc(t)}" ${f.tipo === t ? "selected" : ""}>${esc(t)} (${contTipos.get(t)})</option>`).join("")}</select></label>
@@ -3405,6 +3483,7 @@
           ${fab.produtos.some((p) => p.fora) ? `<label class="check fb-fora"><input type="checkbox" id="fb-fora" ${f.fora ? "checked" : ""}><span>Mostrar os que saíram da fábrica</span></label>` : ""}
           <span class="fb-conta">${fmtInt.format(lista.length)} produto(s)</span>
         </div></div>
+      ${total && E.fabPonte ? htmlPonteFabrica(E.fabPonte) : ""}
       ${lista.length ? `<div class="fb-grade">${mostra.map((p) => { const im = imgsFab(p);
         return `<button class="fb-card vidro${p.fora ? " fb-saiu" : ""}" data-fb="${esc(p.id)}">
           <span class="fb-img">${im[0] ? `<img src="${esc(im[0])}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ico("foto")}${im.length > 1 ? `<i>${im.length}</i>` : ""}</span>
@@ -3420,6 +3499,17 @@
           <p>Importe o CSV que tirou do site da fábrica. Do arquivo usamos só: <b>SKU</b> (o nosso código do fabricante), <b>nome</b>, <b>tipo</b>, <b>preço</b> (R$), <b>variações</b>, <b>imagens</b> e o <b>ID do produto</b>. A lista fica guardada no Drive e passa para os outros PCs.</p>
           <button class="btn ouro" id="fb-importar2">${ico("importar")}<span>Importar CSV da fábrica</span></button></div>`}`;
     ligarFabrica(v, lista);
+  }
+
+  /** Faixa que explica a ligação: código interno → produto da loja → Cód. fabr./RED → SKU da fábrica. */
+  function htmlPonteFabrica(ponte) {
+    const linhas = ponte.loja.map((x) => {
+      const cods = x.cods.length ? x.cods.map((c) => `${esc(c.rot)} <b class="fb-cod">${esc(c.valor)}</b> ${c.achados.length ? `<span class="fb-ok">${ico("check")}${c.achados.length === 1 ? "no catálogo" : c.achados.length + " no catálogo"}</span>` : `<span class="fb-nao">sem correspondência</span>`}`).join(" · ")
+        : `<span class="fb-nao">não tem Cód. fabricante nem Código RED preenchidos</span>`;
+      return `<li><span>Código interno <b class="fb-cod">${esc(ponte.codigo)}</b> → <button class="link" data-loja="${esc(x.p.id)}">${esc(x.p.nome)}</button> (loja)</span><span>${cods}</span></li>`;
+    }).join("");
+    const algum = ponte.loja.some((x) => x.achados.length);
+    return `<div class="cartao vidro fb-ponte${algum ? "" : " fb-ponte-nada"}">${ico(algum ? "check" : "alerta")}<div><b>${algum ? "Encontrado pelo código interno da loja" : "O código interno existe na loja, mas não tem associação com o catálogo da fábrica"}</b><ul>${linhas}</ul></div></div>`;
   }
 
   function ligarFabrica(v, lista) {
@@ -3438,6 +3528,7 @@
       if ("IntersectionObserver" in window) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); ma.click(); } }, { rootMargin: "600px" }); io.observe(ma); }
     }
     $$("[data-fb]", v).forEach((b) => b.onclick = () => abrirFichaFabrica(b.dataset.fb));
+    $$(".fb-ponte [data-loja]", v).forEach((b) => b.onclick = () => { irPara("produtos"); abrirGaveta(b.dataset.loja); });
     $$(".fb-img img", v).forEach((i) => i.onerror = () => { i.replaceWith(document.createRange().createContextualFragment(ico("foto"))); });
   }
 
@@ -3451,7 +3542,7 @@
     const p = E.fabrica.produtos.find((x) => x.id === id);
     if (!p) return;
     const im = imgsFab(p), base = FB.nomeArquivo(`${p.sku || p.pid}-${p.nome}`);
-    const lojaIgual = p.sku ? vivos().filter((x) => String(x.codigo_fabri || "").trim() === p.sku) : [];
+    const lojaIgual = chaveCod(p.sku) ? vivos().filter((x) => chaveCod(x.codigo_fabri) === chaveCod(p.sku) || chaveCod(x.codigo_red) === chaveCod(p.sku)) : [];
     const el = abrirModal({ titulo: p.nome || "Produto da fábrica", icone: "caminhao", largo: true, corpoHtml: `
       <div class="fb-ficha">
         <div class="fb-galeria">
@@ -3468,7 +3559,7 @@
           ${(p.variacoes || []).length ? `<dt>Variações</dt><dd><div class="fb-vars">${p.variacoes.map((x) => `<span class="etiqueta">${esc(x.nome)}${x.preco != null ? ` · ${esc(fmtReal.format(x.preco))}` : ""}</span>`).join("")}</div></dd>` : ""}
           <dt>Origem</dt><dd>${esc(p.origem)}${p.fora ? ` <span class="etiqueta fb-o-saiu">já não vem no CSV da fábrica</span>` : ""}</dd>
           <dt>ID do produto</dt><dd>${esc(p.pid || "—")}</dd>
-          ${lojaIgual.length ? `<dt>Na loja</dt><dd>${lojaIgual.map((x) => `<button class="link" data-loja="${esc(x.id)}">${esc(x.nome)}</button> · estoque ${fmtInt.format(Math.max(0, x.quantidade || 0))}`).join("<br>")}</dd>` : ""}
+          ${lojaIgual.length ? `<dt>Na loja</dt><dd>${lojaIgual.map((x) => `<button class="link" data-loja="${esc(x.id)}">${esc(x.nome)}</button>${x.codigo ? ` · cód. interno <b class="fb-cod">${esc(x.codigo)}</b>` : ""} · estoque ${fmtInt.format(Math.max(0, x.quantidade || 0))}`).join("<br>")}</dd>` : ""}
         </dl>
       </div>`,
       botoes: [{ texto: "Copiar informações", classe: "fantasma", acao: async () => { await copiarTexto(textoFichaFabrica(p)); toast("Informações copiadas", "ok"); return false; } },
